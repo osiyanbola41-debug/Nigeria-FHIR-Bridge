@@ -1,0 +1,6 @@
+{
+  "name": "Nigeria FHIR Bridge",
+  "description": "Deterministic HL7 FHIR R4 Middleware Translator & Sandbox UI aligned with the Nigeria Digital-in-Health Initiative (NDHI) and Nigeria Core FHIR profiles.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

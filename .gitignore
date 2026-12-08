@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+ENV/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Environment
+.env
+.env.local
+
+# Node / Web preview build artifacts
+node_modules/
+dist/
+server.js
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
