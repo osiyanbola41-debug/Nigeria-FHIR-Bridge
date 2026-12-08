@@ -107,7 +107,7 @@ def main() -> None:
     parser.add_argument("--count", type=int, default=37, help="Number of synthetic visits to generate (default: 37).")
     parser.add_argument("--seed", type=int, default=42, help="Deterministic PRNG seed.")
     parser.add_argument("--anonymize", action="store_true", help="Apply NDPA 2023 salted de-identification.")
-    parser.add_argument("--output", type=str, default="", help="Optional output JSON file path.")
+    parser.add_argument("-o", "--output", type=str, default="", help="Optional output JSON file path.")
     args = parser.parse_args()
 
     dataset = generate_synthetic_records(count=args.count, seed=args.seed, anonymize=args.anonymize)

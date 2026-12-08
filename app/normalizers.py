@@ -4,8 +4,15 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import List, Optional
+
+_WAT_TZ = timezone(timedelta(hours=1))
+
+
+def nigeria_today() -> date:
+    """Return today's calendar date in Nigeria West Africa Time (WAT, UTC+1)."""
+    return datetime.now(_WAT_TZ).date()
 
 STANDARD_NG_MOBILE_PREFIXES = {"70", "71", "80", "81", "90", "91"}
 
@@ -162,35 +169,64 @@ def parse_legacy_date(raw_date: str, allow_future: bool = False) -> str:
             f"Invalid calendar date '{raw_date}'. Supported formats: YYYY-MM-DD, DD/MM/YYYY (day-first), or DD-MM-YYYY."
         )
 
-    if not allow_future and parsed > date.today():
+    if not allow_future and parsed > nigeria_today():
         raise ValueError(f"Date '{parsed.isoformat()}' cannot be in the future.")
 
     return parsed.isoformat()
 
 
-def parse_encounter_datetime(raw_dt: str) -> str:
-    """Parse date or ISO datetime string into FHIR R4 dateTime / date string."""
+def parse_encounter_datetime(raw_dt: str, allow_future: bool = False) -> str:
+    """Parse date or datetime string into strict HL7 FHIR R4 date / dateTime (WAT +01:00)."""
     text = str(raw_dt).strip()
     if not text:
         raise ValueError("Encounter date cannot be empty.")
 
-    iso_candidate = text.replace("Z", "+00:00")
-    try:
-        dt = datetime.fromisoformat(iso_candidate)
-        if dt.tzinfo is None:
-            return dt.strftime("%Y-%m-%dT%H:%M:%S+01:00")
-        return dt.isoformat()
-    except ValueError:
-        pass
-
-    for fmt in ("%d/%m/%Y %H:%M", "%d/%m/%Y %H:%M:%S"):
+    iso_time_match = re.match(
+        r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)(Z|[+-]\d{2}:\d{2})?$",
+        text,
+    )
+    if iso_time_match:
+        iso_cand = f"{iso_time_match.group(1)}T{iso_time_match.group(2)}"
+        tz_part = iso_time_match.group(3)
+        if tz_part == "Z":
+            iso_cand += "+00:00"
+        elif tz_part:
+            iso_cand += tz_part
         try:
-            dt = datetime.strptime(text, fmt)
-            return dt.strftime("%Y-%m-%dT%H:%M:%S+01:00")
+            dt = datetime.fromisoformat(iso_cand)
+        except ValueError as exc:
+            raise ValueError(
+                f"Invalid encounter datetime '{raw_dt}': {exc}."
+            ) from exc
+
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=_WAT_TZ)
+        if not allow_future and dt.astimezone(_WAT_TZ).date() > nigeria_today():
+            raise ValueError(f"Encounter date '{dt.date().isoformat()}' cannot be in the future.")
+        return dt.strftime("%Y-%m-%dT%H:%M:%S%z")[:-2] + ":" + dt.strftime("%z")[-2:]
+
+    parsed_dmy_dt: Optional[datetime] = None
+    for fmt in ("%d/%m/%Y %H:%M", "%d/%m/%Y %H:%M:%S", "%d-%m-%Y %H:%M", "%d-%m-%Y %H:%M:%S"):
+        try:
+            parsed_dmy_dt = datetime.strptime(text, fmt).replace(tzinfo=_WAT_TZ)
+            break
         except ValueError:
             continue
 
-    return parse_legacy_date(text, allow_future=True)
+    if parsed_dmy_dt is not None:
+        if not allow_future and parsed_dmy_dt.date() > nigeria_today():
+            raise ValueError(
+                f"Encounter date '{parsed_dmy_dt.date().isoformat()}' cannot be in the future."
+            )
+        return parsed_dmy_dt.strftime("%Y-%m-%dT%H:%M:%S+01:00")
+
+    if re.match(r"^\d{2}[/-]\d{2}[/-]\d{4}\s+.+$", text):
+        raise ValueError(
+            f"Invalid encounter datetime '{raw_dt}'. Expected HH:MM or HH:MM:SS time (e.g. 14/10/2026 09:30)."
+        )
+
+    iso_date = parse_legacy_date(text, allow_future=allow_future)
+    return iso_date
 
 
 def normalize_nin(raw_nin: Optional[str]) -> Optional[str]:

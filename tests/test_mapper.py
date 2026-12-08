@@ -12,6 +12,7 @@ from app.normalizers import (
     normalize_nigerian_phone,
     normalize_nigerian_phone_with_diagnostics,
     normalize_nigerian_state,
+    parse_encounter_datetime,
     parse_legacy_date,
 )
 from app.schemas import LegacyEncounterRecord, LegacyPatientRecord
@@ -153,6 +154,45 @@ def test_legacy_date_parsing_day_first(raw_date: str, expected_iso: str) -> None
 def test_invalid_and_future_dates_rejected(bad_date: str) -> None:
     with pytest.raises(ValueError):
         parse_legacy_date(bad_date, allow_future=False)
+
+
+@pytest.mark.parametrize(
+    ("raw_dt", "expected_iso"),
+    [
+        ("2026-10-14", "2026-10-14"),
+        ("14/10/2026", "2026-10-14"),
+        ("2026-10-14T09:30", "2026-10-14T09:30:00+01:00"),
+        ("2026-10-14 09:30", "2026-10-14T09:30:00+01:00"),
+        ("14/10/2026 09:30", "2026-10-14T09:30:00+01:00"),
+        ("14-10-2026 09:30", "2026-10-14T09:30:00+01:00"),
+        ("2026-10-14T09:30Z", "2026-10-14T09:30:00+00:00"),
+    ],
+)
+def test_encounter_datetime_normalization(raw_dt: str, expected_iso: str) -> None:
+    assert parse_encounter_datetime(raw_dt) == expected_iso
+
+
+@pytest.mark.parametrize(
+    "bad_dt",
+    [
+        "",
+        "2026-02-31T09:30",
+        "14/10/2026 25:00",
+        "2026-10-14T25:00",
+        "2099-01-01",
+        "14/10/2099 09:30",
+    ],
+)
+def test_invalid_or_future_encounter_datetime_rejected(bad_dt: str) -> None:
+    with pytest.raises(ValueError):
+        parse_encounter_datetime(bad_dt)
+
+
+def test_encounter_date_earlier_than_birth_date_rejected() -> None:
+    with pytest.raises(ValidationError):
+        LegacyEncounterRecord(
+            **_sample_encounter_dict(date_of_birth="14/08/1988", encounter_date="1985-01-01")
+        )
 
 
 @pytest.mark.parametrize(

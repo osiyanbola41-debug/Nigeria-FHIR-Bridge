@@ -346,6 +346,13 @@ class LegacyEncounterRecord(LegacyPatientRecord):
     def validate_icd10(cls, value: Optional[str]) -> Optional[str]:
         return normalize_icd10(value)
 
+    def model_post_init(self, __context: Any) -> None:
+        super().model_post_init(__context)
+        if self.encounter_date[:10] < self.date_of_birth:
+            raise ValueError(
+                f"encounter_date '{self.encounter_date[:10]}' cannot be earlier than patient date_of_birth '{self.date_of_birth}'."
+            )
+
 
 class BatchTranslationRequest(BaseModel):
     """Batch legacy export conversion request with optional custom EMR column mapping."""

@@ -62,6 +62,7 @@ def build_ndpa_consent_resource(
     guardian_relationship: Optional[str] = None,
     consent_timestamp: Optional[str] = None,
     facility_code: str = "",
+    anonymize_guardian: bool = False,
 ) -> tuple[Dict[str, Any], List[str]]:
     """Build an HL7 FHIR R4 Consent aligned with NDPA 2023 & GAID 2025 Article 18."""
     warnings: List[str] = []
@@ -77,16 +78,20 @@ def build_ndpa_consent_resource(
     }
     purpose_display = purpose_displays.get(purpose_key, "Treatment & Clinical Care Exchange")
 
+    raw_guardian_name = guardian_name.strip() if isinstance(guardian_name, str) and guardian_name.strip() else None
+    has_guardian = bool(raw_guardian_name)
+    effective_guardian_name = None if anonymize_guardian else raw_guardian_name
+
     age_years = compute_age_years(birth_date_iso)
     is_minor = age_years < 18
     verifications: List[ConsentVerification] = [
         ConsentVerification(
-            verified=(norm_status == "active" and (not is_minor or bool(guardian_name))),
+            verified=(norm_status == "active" and (not is_minor or has_guardian)),
             verificationDate=consent_timestamp or datetime.now(timezone.utc).isoformat(),
         )
     ]
 
-    if is_minor and norm_status == "active" and not guardian_name:
+    if is_minor and norm_status == "active" and not has_guardian:
         warnings.append(
             f"GAID 2025 Minor Consent Check: Patient age is {age_years} (<18); guardian_name should be recorded for verifiable parental/guardian consent."
         )
@@ -103,9 +108,11 @@ def build_ndpa_consent_resource(
     )
 
     performer_refs: Optional[List[Reference]] = None
-    if guardian_name:
-        rel_label = f" ({guardian_relationship})" if guardian_relationship else " (Parent/Guardian)"
-        performer_refs = [Reference(display=f"{guardian_name}{rel_label}")]
+    rel_label = f" ({guardian_relationship})" if guardian_relationship else " (Parent/Guardian)"
+    if effective_guardian_name:
+        performer_refs = [Reference(display=f"{effective_guardian_name}{rel_label}")]
+    elif anonymize_guardian and has_guardian:
+        performer_refs = [Reference(display=f"Parent/Guardian [REDACTED]{rel_label}")]
     else:
         performer_refs = [Reference(reference=patient_ref, display=patient_display)]
 

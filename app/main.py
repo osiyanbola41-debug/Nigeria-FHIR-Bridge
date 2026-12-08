@@ -85,6 +85,18 @@ def _extract_primary_error(exc: ValidationError) -> tuple[Optional[str], str, Li
     return first["field"], first["message"], formatted
 
 
+def _extract_bundle_patient_id(bundle_json: Dict[str, Any], fallback: str) -> str:
+    for entry in bundle_json.get("entry") or []:
+        res = entry.get("resource") if isinstance(entry, dict) else None
+        if isinstance(res, dict) and res.get("resourceType") == "Patient":
+            identifiers = res.get("identifier") or []
+            if isinstance(identifiers, list) and identifiers:
+                last_id = identifiers[-1]
+                if isinstance(last_id, dict) and last_id.get("value"):
+                    return str(last_id["value"])
+    return fallback
+
+
 def _run_batch_rows(
     rows: List[Dict[str, Any]],
     column_mapping: Dict[str, str],
@@ -292,11 +304,12 @@ async def translate_bundle(
         profile_preset=profile_preset,
         anonymize=anonymize,
     )
+    stored_patient_id = _extract_bundle_patient_id(bundle_json, record.hospital_patient_id)
     outbox.record_audit_event(
         build_fhir_audit_event(
             action_type="anonymize" if anonymize else "translate",
             actor="API Client",
-            resource_ref=f"Patient/{record.hospital_patient_id}",
+            resource_ref=f"Patient/{stored_patient_id}",
             outcome_desc=f"Translated bundle ({len(bundle_json.get('entry', []))} resources, preset={profile_preset or settings.profile_preset}, anonymize={anonymize}).",
         )
     )
@@ -312,11 +325,12 @@ async def export_patient_summary(
 ) -> Dict[str, Any]:
     """Generate an IPS FHIR Document Bundle and compact offline QR card summary."""
     summary = build_ips_patient_summary(record, settings=settings, anonymize=anonymize)
+    stored_patient_id = _extract_bundle_patient_id(summary["ips_bundle"], record.hospital_patient_id)
     outbox.record_audit_event(
         build_fhir_audit_event(
             action_type="ips_export",
             actor="Clinic Clinician / Patient",
-            resource_ref=f"Patient/{record.hospital_patient_id}",
+            resource_ref=f"Patient/{stored_patient_id}",
             outcome_desc=f"Exported IPS Patient Summary & QR payload (anonymize={anonymize}).",
         )
     )
@@ -413,13 +427,14 @@ async def sync_bundle(
         profile_preset=profile_preset,
         anonymize=anonymize,
     )
+    stored_patient_id = _extract_bundle_patient_id(bundle_json, record.hospital_patient_id)
     try:
         sync_result = await push_transaction_bundle(bundle_json, settings=settings)
         outbox.record_audit_event(
             build_fhir_audit_event(
                 action_type="dispatch_ok",
                 actor="Sync Client",
-                resource_ref=f"Patient/{record.hospital_patient_id}",
+                resource_ref=f"Patient/{stored_patient_id}",
                 outcome_desc=f"HTTP {sync_result['status_code']} synced to {settings.fhir_base_url}.",
             )
         )
@@ -428,7 +443,7 @@ async def sync_bundle(
             build_fhir_audit_event(
                 action_type="dispatch_fail",
                 actor="Sync Client",
-                resource_ref=f"Patient/{record.hospital_patient_id}",
+                resource_ref=f"Patient/{stored_patient_id}",
                 outcome="8",
                 outcome_desc=exc.message,
                 ndpa_breach_alert=exc.status_code in {401, 403},
@@ -472,7 +487,7 @@ async def enqueue_bundle(
         profile_preset=preset_id,
         anonymize=anonymize,
     )
-    stored_patient_id = bundle_json["entry"][0]["resource"]["identifier"][-1]["value"]
+    stored_patient_id = _extract_bundle_patient_id(bundle_json, record.hospital_patient_id)
     item = outbox.enqueue(
         facility_code=record.facility_code,
         hospital_patient_id=stored_patient_id,

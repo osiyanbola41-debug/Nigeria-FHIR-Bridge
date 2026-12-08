@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -411,6 +412,8 @@ def _build_lab_entries(
 
         try:
             numeric_val = float(lab.value)
+            if not math.isfinite(numeric_val):
+                raise ValueError("Non-finite lab value")
             obs_kwargs["valueQuantity"] = Quantity(
                 value=numeric_val,
                 unit=lab.unit or "1",
@@ -856,17 +859,21 @@ def map_encounter_bundle(
     bundle_dict = _to_fhir_dict(Bundle(type="transaction", entry=entries))
 
     if record.consent:
-        consent_dict, _ = build_ndpa_consent_resource(
+        consent_dict, consent_warnings = build_ndpa_consent_resource(
             patient_ref=patient_ref,
             patient_display=full_name,
             birth_date_iso=record.date_of_birth,
             consent_status=record.consent.status,
             consent_purpose=record.consent.purpose,
-            guardian_name=None if anonymize else record.consent.guardian_name,
+            guardian_name=record.consent.guardian_name,
             guardian_relationship=record.consent.guardian_relationship,
             consent_timestamp=record.consent.timestamp,
             facility_code=record.facility_code,
+            anonymize_guardian=anonymize,
         )
+        for cw in consent_warnings:
+            if cw not in record._normalization_warnings:
+                record._normalization_warnings.append(cw)
         consent_uuid = _deterministic_uuid(f"consent:{encounter_uuid}:{record.consent.status}")
         bundle_dict["entry"].append(
             {
@@ -948,7 +955,14 @@ def build_ips_patient_summary(
         CompositionSection(
             title="Active Problems & Diagnoses",
             code=CodeableConcept(coding=[Coding(system="http://loinc.org", code="11450-4", display="Problem list - Reported")]),
-            entry=condition_refs,
+            entry=condition_refs or None,
+            emptyReason=(
+                CodeableConcept(
+                    coding=[Coding(system="http://terminology.hl7.org/CodeSystem/list-empty-reason", code="nilknown", display="No active problems recorded")]
+                )
+                if not condition_refs
+                else None
+            ),
         ),
         CompositionSection(
             title="Medication Summary",
@@ -978,6 +992,13 @@ def build_ips_patient_summary(
             title="Immunization History",
             code=CodeableConcept(coding=[Coding(system="http://loinc.org", code="11369-6", display="History of Immunization Narrative")]),
             entry=imm_refs or None,
+            emptyReason=(
+                CodeableConcept(
+                    coding=[Coding(system="http://terminology.hl7.org/CodeSystem/list-empty-reason", code="nilknown", display="No immunizations recorded")]
+                )
+                if not imm_refs
+                else None
+            ),
         ),
     ]
     if obs_refs:

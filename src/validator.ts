@@ -31,7 +31,32 @@ export interface ValidationOptions {
 }
 
 const E164_NG_REGEX = /^\+234[1-9]\d{9}$/;
-const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}/;
+const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const FHIR_DATETIME_REGEX =
+  /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$/;
+
+function isValidFhirDateTime(raw: string): boolean {
+  const m = raw.match(FHIR_DATETIME_REGEX);
+  if (!m) return false;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  if (
+    dt.getUTCFullYear() !== year ||
+    dt.getUTCMonth() !== month - 1 ||
+    dt.getUTCDate() !== day
+  ) {
+    return false;
+  }
+  if (m[4] !== undefined) {
+    const hour = Number(m[4]);
+    const min = Number(m[5]);
+    const sec = Number(m[6]);
+    if (hour > 23 || min > 59 || sec > 59) return false;
+  }
+  return true;
+}
 
 function validatePatientNode(
   patient: Record<string, unknown>,
@@ -225,6 +250,28 @@ export function validateFhirPayload(
           ? "IPS Document anchored by Composition LOINC 60591-5."
           : "IPS Document Bundles must start with a Composition coded LOINC 60591-5.",
       });
+      const sections = Array.isArray(firstRes.section)
+        ? (firstRes.section as Array<Record<string, unknown>>)
+        : [];
+      const cmp1Ok =
+        sections.length > 0 &&
+        sections.every(
+          (sec) =>
+            Boolean(sec.text) ||
+            (Array.isArray(sec.entry) && sec.entry.length > 0) ||
+            (Array.isArray(sec.section) && sec.section.length > 0) ||
+            Boolean(sec.emptyReason)
+        );
+      checks.push({
+        rule_id: "IPS-COMPOSITION-CMP1",
+        tier: "base_fhir_r4",
+        status: cmp1Ok ? "pass" : "fail",
+        title: "IPS Composition.section Invariant (cmp-1)",
+        path: "Composition.section",
+        message: cmp1Ok
+          ? "Every IPS Composition.section includes text, entry, subsection, or emptyReason."
+          : "FHIR R4 cmp-1 violation: Composition.section must include at least one of text, entry, section, or emptyReason.",
+      });
     }
 
     const patientEntries = entries
@@ -397,6 +444,21 @@ export function validateFhirPayload(
         message: hfrOk
           ? "Encounter.serviceProvider carries an HFR facility identifier."
           : "Encounter.serviceProvider.identifier is missing; Nigerian facility reporting recommends attaching the HFR facility code.",
+      });
+
+      const badEncDates = encounterEntries
+        .map((enc) => String((enc.period as { start?: string } | undefined)?.start ?? ""))
+        .filter((startVal) => !isValidFhirDateTime(startVal));
+      checks.push({
+        rule_id: "FHIR-ENCOUNTER-DATE-ISO",
+        tier: "base_fhir_r4",
+        status: badEncDates.length === 0 ? "pass" : "fail",
+        title: "Encounter.period.start FHIR Date/DateTime",
+        path: "Encounter.period.start",
+        message:
+          badEncDates.length === 0
+            ? "Encounter.period.start conforms to HL7 FHIR R4 date/dateTime format."
+            : `Encounter.period.start '${badEncDates[0] || "(missing)"}' must follow YYYY-MM-DD or YYYY-MM-DDThh:mm:ss+zz:zz.`,
       });
     }
   }

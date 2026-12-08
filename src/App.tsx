@@ -1182,12 +1182,13 @@ export default function App() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <label className="block">
                         <span className="block text-xs font-semibold text-slate-600 mb-1">
-                          Encounter Date
+                          Encounter Date (DD/MM/YYYY, YYYY-MM-DD, or timestamp)
                         </span>
                         <input
                           type="text"
                           value={formData.encounter_date}
                           onChange={(e) => updateField("encounter_date", e.target.value)}
+                          placeholder="2026-10-14 or 14/10/2026 09:30"
                           className="w-full h-9 px-3 text-sm font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:border-emerald-700"
                         />
                       </label>
@@ -1702,6 +1703,13 @@ export default function App() {
                         />
                       </label>
                     </div>
+                    {formData.referral &&
+                      ((formData.referral.target_facility_name.trim().length < 2) ||
+                        (formData.referral.reason.trim().length < 2)) && (
+                        <p className="mt-2 text-xs text-red-700">
+                          Both Referral Target Facility and Referral Reason (at least 2 characters each) are required when adding a referral. Clear both fields to omit referral.
+                        </p>
+                      )}
                   </div>
 
                   {/* NDPA 2023 & GAID 2025 Consent */}
@@ -1860,7 +1868,13 @@ export default function App() {
                           )}
                           <div className="min-w-0">
                             <div className="font-bold">{check.label}</div>
-                            <div className="font-mono text-[11px] opacity-90 truncate">{check.detail}</div>
+                            <div
+                              className={`font-mono text-[11px] opacity-90 ${
+                                check.status === "fail" ? "break-words whitespace-normal" : "truncate"
+                              }`}
+                            >
+                              {check.detail}
+                            </div>
                           </div>
                         </div>
                       );

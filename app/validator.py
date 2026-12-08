@@ -13,6 +13,9 @@ from app.config import Settings, get_settings
 
 _E164_NG_RE = re.compile(r"^\+234[1-9]\d{9}$")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
+_FHIR_DATETIME_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$"
+)
 
 
 def _make_check(
@@ -33,6 +36,21 @@ def _make_check(
     }
 
 
+def _as_dict(value: Any) -> Dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: Any) -> List[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _first_coding_code(concept: Any) -> Any:
+    codings = _as_list(_as_dict(concept).get("coding"))
+    if not codings:
+        return None
+    return _as_dict(codings[0]).get("code")
+
+
 def _validate_patient_rules(
     patient: Dict[str, Any],
     base_path: str,
@@ -42,9 +60,9 @@ def _validate_patient_rules(
 ) -> List[Dict[str, str]]:
     checks: List[Dict[str, str]] = []
 
-    identifiers = patient.get("identifier", [])
+    identifiers = [_as_dict(item) for item in _as_list(patient.get("identifier"))]
     has_mr = any(
-        id_item.get("type", {}).get("coding", [{}])[0].get("code") == "MR"
+        _first_coding_code(id_item.get("type")) == "MR"
         for id_item in identifiers
     )
     has_nin = any(id_item.get("system") == cfg.nin_oid_system for id_item in identifiers)
@@ -63,7 +81,7 @@ def _validate_patient_rules(
         )
     )
 
-    telecoms = patient.get("telecom", [])
+    telecoms = [_as_dict(t) for t in _as_list(patient.get("telecom"))]
     phones = [t.get("value", "") for t in telecoms if t.get("system") == "phone"]
     if not phones:
         checks.append(
@@ -91,7 +109,7 @@ def _validate_patient_rules(
             )
         )
 
-    dob = str(patient.get("birthDate", ""))
+    dob = str(patient.get("birthDate") or "")
     checks.append(
         _make_check(
             "FHIR-BIRTHDATE-ISO",
@@ -103,8 +121,8 @@ def _validate_patient_rules(
         )
     )
 
-    addresses = patient.get("address", [])
-    first_addr = addresses[0] if addresses else {}
+    addresses = _as_list(patient.get("address"))
+    first_addr = _as_dict(addresses[0]) if addresses else {}
     has_lga_state = bool(first_addr.get("district")) and bool(first_addr.get("state"))
     checks.append(
         _make_check(
@@ -119,7 +137,7 @@ def _validate_patient_rules(
         )
     )
 
-    profiles = patient.get("meta", {}).get("profile", [])
+    profiles = _as_list(_as_dict(patient.get("meta")).get("profile"))
     if profiles:
         is_experimental_ng_core = any("Nigeria-Core" in str(p) or "NgPatient" in str(p) for p in profiles)
         checks.append(
@@ -240,17 +258,15 @@ def validate_fhir_payload(
             )
         )
 
-        entries = payload.get("entry", [])
+        entries = [_as_dict(e) for e in _as_list(payload.get("entry"))]
         full_urls = {e.get("fullUrl") for e in entries if e.get("fullUrl")}
 
         if is_ips_document:
-            first_res = (entries[0].get("resource", {}) if entries else {})
+            first_res = _as_dict(entries[0].get("resource")) if entries else {}
+            comp_codings = [_as_dict(c) for c in _as_list(_as_dict(first_res.get("type")).get("coding"))]
             comp_ok = (
                 first_res.get("resourceType") == "Composition"
-                and any(
-                    c.get("code") == "60591-5"
-                    for c in first_res.get("type", {}).get("coding", [])
-                )
+                and any(c.get("code") == "60591-5" for c in comp_codings)
             )
             checks.append(
                 _make_check(
@@ -264,9 +280,29 @@ def validate_fhir_payload(
                     else "IPS Document Bundles must start with a Composition coded LOINC 60591-5.",
                 )
             )
+            sections = [_as_dict(s) for s in _as_list(first_res.get("section"))]
+            cmp1_ok = bool(sections) and all(
+                bool(sec.get("text"))
+                or bool(_as_list(sec.get("entry")))
+                or bool(_as_list(sec.get("section")))
+                or bool(sec.get("emptyReason"))
+                for sec in sections
+            )
+            checks.append(
+                _make_check(
+                    "IPS-COMPOSITION-CMP1",
+                    "base_fhir_r4",
+                    "pass" if cmp1_ok else "fail",
+                    "IPS Composition.section Invariant (cmp-1)",
+                    "Composition.section",
+                    "Every IPS Composition.section includes text, entry, subsection, or emptyReason."
+                    if cmp1_ok
+                    else "FHIR R4 cmp-1 violation: Composition.section must include at least one of text, entry, section, or emptyReason.",
+                )
+            )
 
         patient_entries = [
-            (idx, e.get("resource", {}))
+            (idx, _as_dict(e.get("resource")))
             for idx, e in enumerate(entries)
             if isinstance(e.get("resource"), dict) and e["resource"].get("resourceType") == "Patient"
         ]
@@ -339,7 +375,11 @@ def validate_fhir_payload(
                 )
             else:
                 imm_ok = all(
-                    bool(im.get("occurrenceDateTime")) and bool(im.get("vaccineCode", {}).get("text") or im.get("vaccineCode", {}).get("coding"))
+                    bool(im.get("occurrenceDateTime"))
+                    and bool(
+                        _as_dict(im.get("vaccineCode")).get("text")
+                        or _as_list(_as_dict(im.get("vaccineCode")).get("coding"))
+                    )
                     for im in imm_entries
                 )
                 checks.append(
@@ -357,12 +397,16 @@ def validate_fhir_payload(
 
         # NHIA Coverage & NDPA Consent checks
         cov_entries = [
-            e.get("resource", {})
+            _as_dict(e.get("resource"))
             for e in entries
             if isinstance(e.get("resource"), dict) and e["resource"].get("resourceType") == "Coverage"
         ]
         if cov_entries:
-            cov_ok = all(bool(c.get("subscriberId")) and bool(c.get("beneficiary", {}).get("reference")) for c in cov_entries)
+            cov_ok = all(
+                bool(c.get("subscriberId"))
+                and bool(_as_dict(c.get("beneficiary")).get("reference"))
+                for c in cov_entries
+            )
             checks.append(
                 _make_check(
                     "NHIA-COVERAGE-LINK",
@@ -377,7 +421,7 @@ def validate_fhir_payload(
             )
 
         consent_entries = [
-            e.get("resource", {})
+            _as_dict(e.get("resource"))
             for e in entries
             if isinstance(e.get("resource"), dict) and e["resource"].get("resourceType") == "Consent"
         ]
@@ -400,19 +444,22 @@ def validate_fhir_payload(
             )
 
         vital_obs = [
-            e.get("resource", {})
+            _as_dict(e.get("resource"))
             for e in entries
             if isinstance(e.get("resource"), dict)
             and e["resource"].get("resourceType") == "Observation"
             and any(
-                c.get("code") == "vital-signs"
-                for cat in e["resource"].get("category", [])
-                for c in cat.get("coding", [])
+                _as_dict(c).get("code") == "vital-signs"
+                for cat in _as_list(e["resource"].get("category"))
+                for c in _as_list(_as_dict(cat).get("coding"))
             )
         ]
         if vital_obs:
             loinc_ok = all(
-                any(c.get("system") == "http://loinc.org" for c in obs.get("code", {}).get("coding", []))
+                any(
+                    _as_dict(c).get("system") == "http://loinc.org"
+                    for c in _as_list(_as_dict(obs.get("code")).get("coding"))
+                )
                 for obs in vital_obs
             )
             checks.append(
@@ -429,13 +476,30 @@ def validate_fhir_payload(
             )
 
         encounter_entries = [
-            (idx, e.get("resource", {}))
+            (idx, _as_dict(e.get("resource")))
             for idx, e in enumerate(entries)
             if isinstance(e.get("resource"), dict) and e["resource"].get("resourceType") == "Encounter"
         ]
         if encounter_entries:
+            enc_dates_ok = all(
+                bool(_FHIR_DATETIME_RE.match(str(_as_dict(enc.get("period")).get("start") or "")))
+                for _, enc in encounter_entries
+            )
+            checks.append(
+                _make_check(
+                    "FHIR-ENCOUNTER-DATE-ISO",
+                    "base_fhir_r4",
+                    "pass" if enc_dates_ok else "fail",
+                    "ISO-8601 Encounter Period Start",
+                    "Encounter.period.start",
+                    "Encounter.period.start conforms to FHIR R4 date/dateTime."
+                    if enc_dates_ok
+                    else "Encounter.period.start must follow YYYY-MM-DD or YYYY-MM-DDThh:mm:ss+zz:zz.",
+                )
+            )
+
             hfr_ok = all(
-                bool(enc.get("serviceProvider", {}).get("identifier", {}).get("value"))
+                bool(_as_dict(_as_dict(enc.get("serviceProvider")).get("identifier")).get("value"))
                 for _, enc in encounter_entries
             )
             checks.append(

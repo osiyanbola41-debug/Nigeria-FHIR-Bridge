@@ -360,7 +360,7 @@ export function parseLegacyDate(rawDate: string, allowFuture = false): string {
 
   const iso = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
   if (!allowFuture) {
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = nigeriaTodayIso();
     if (iso > todayIso) {
       throw new Error(`Date '${iso}' cannot be in the future.`);
     }
@@ -368,38 +368,102 @@ export function parseLegacyDate(rawDate: string, allowFuture = false): string {
   return iso;
 }
 
-export function parseEncounterDatetime(rawDt: string): string {
+export function nigeriaTodayIso(): string {
+  // Nigeria operates on West Africa Time (WAT, UTC+1) year-round.
+  return new Date(Date.now() + 3600_000).toISOString().slice(0, 10);
+}
+
+function isValidCalendarParts(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
+
+export function parseEncounterDatetime(rawDt: string, allowFuture = false): string {
   const text = rawDt.trim();
   if (!text) {
     throw new Error("Encounter date cannot be empty.");
   }
-  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2})?$/.test(text)) {
-    const parsed = new Date(text);
-    if (!Number.isNaN(parsed.getTime())) {
-      return text.endsWith("Z") || /[+-]\d{2}:\d{2}$/.test(text) ? text : `${text}+01:00`;
+
+  const isoMatch = text.match(
+    /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(Z|([+-])(\d{2}):(\d{2}))?$/
+  );
+  if (isoMatch) {
+    const [, yyyy, mm, dd, hh, min, ss = "00", tzRaw, tzSign, tzH, tzM] = isoMatch;
+    const year = Number(yyyy);
+    const month = Number(mm);
+    const day = Number(dd);
+    if (!isValidCalendarParts(year, month, day)) {
+      throw new Error(`Invalid encounter datetime '${rawDt}': calendar date does not exist.`);
     }
-  }
-  const dmyTimeMatch = text.match(/^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})(?::(\d{2}))?$/);
-  if (dmyTimeMatch) {
-    const [, dd, mm, yyyy, hh, min, ss = "00"] = dmyTimeMatch;
-    const isoDate = parseLegacyDate(`${dd}/${mm}/${yyyy}`, true);
     const hour = Number(hh);
     const minute = Number(min);
     const second = Number(ss);
-    if (hour <= 23 && minute <= 59 && second <= 59) {
-      return `${isoDate}T${hh}:${min}:${ss}+01:00`;
+    if (hour > 23 || minute > 59 || second > 59) {
+      throw new Error(
+        `Invalid encounter datetime '${rawDt}': time '${hh}:${min}:${ss}' is out of range.`
+      );
     }
+
+    let offsetMinutes = 60; // Default Nigeria WAT (+01:00)
+    let tzOut = "+01:00";
+    if (tzRaw === "Z") {
+      offsetMinutes = 0;
+      tzOut = "+00:00";
+    } else if (tzRaw && tzSign && tzH && tzM) {
+      const tzHour = Number(tzH);
+      const tzMinute = Number(tzM);
+      if (tzHour > 23 || tzMinute > 59) {
+        throw new Error(`Invalid encounter datetime '${rawDt}': timezone offset '${tzRaw}' is out of range.`);
+      }
+      offsetMinutes = (tzSign === "-" ? -1 : 1) * (tzHour * 60 + tzMinute);
+      tzOut = tzRaw;
+    }
+
+    const utcMs = Date.UTC(year, month - 1, day, hour, minute, second) - offsetMinutes * 60_000;
+    const watDateIso = new Date(utcMs + 3600_000).toISOString().slice(0, 10);
+    if (!allowFuture && watDateIso > nigeriaTodayIso()) {
+      throw new Error(`Encounter date '${watDateIso}' cannot be in the future.`);
+    }
+    return `${yyyy}-${mm}-${dd}T${hh}:${min}:${ss}${tzOut}`;
   }
-  return parseLegacyDate(text, true);
+
+  const dmyTimeMatch = text.match(/^(\d{2})[/-](\d{2})[/-](\d{4})\s+(\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (dmyTimeMatch) {
+    const [, dd, mm, yyyy, hh, min, ss = "00"] = dmyTimeMatch;
+    const isoDate = parseLegacyDate(`${dd}-${mm}-${yyyy}`, true);
+    const hour = Number(hh);
+    const minute = Number(min);
+    const second = Number(ss);
+    if (hour > 23 || minute > 59 || second > 59) {
+      throw new Error(
+        `Invalid encounter datetime '${rawDt}': time '${hh}:${min}:${ss}' is out of range.`
+      );
+    }
+    if (!allowFuture && isoDate > nigeriaTodayIso()) {
+      throw new Error(`Encounter date '${isoDate}' cannot be in the future.`);
+    }
+    return `${isoDate}T${hh}:${min}:${ss}+01:00`;
+  }
+
+  if (/^\d{4}-\d{2}-\d{2}[T ].+$/.test(text) || /^\d{2}[/-]\d{2}[/-]\d{4}\s+.+$/.test(text)) {
+    throw new Error(
+      `Invalid encounter datetime '${rawDt}'. Expected HH:MM or HH:MM:SS time (e.g. 2026-10-14T09:30 or 14/10/2026 09:30).`
+    );
+  }
+
+  return parseLegacyDate(text, allowFuture);
 }
 
 export function computeAgeYears(dobIso: string): number {
   const [y, m, d] = dobIso.slice(0, 10).split("-").map(Number);
   if (!y || !m || !d) return 30;
-  const today = new Date();
-  let age = today.getUTCFullYear() - y;
-  const curM = today.getUTCMonth() + 1;
-  const curD = today.getUTCDate();
+  const [curY, curM, curD] = nigeriaTodayIso().split("-").map(Number);
+  let age = curY - y;
   if (curM < m || (curM === m && curD < d)) age -= 1;
   return Math.max(0, age);
 }
@@ -575,9 +639,16 @@ export function translateLegacyRecord(
 
   let encounterDateIso = "";
   try {
-    encounterDateIso = parseEncounterDatetime(String(input.encounter_date ?? ""));
+    encounterDateIso = parseEncounterDatetime(String(input.encounter_date ?? ""), false);
   } catch (err) {
     pushError("encounter_date", (err as Error).message);
+  }
+
+  if (isoDob && encounterDateIso && encounterDateIso.slice(0, 10) < isoDob) {
+    pushError(
+      "encounter_date",
+      `encounter_date '${encounterDateIso.slice(0, 10)}' cannot be earlier than patient date_of_birth '${isoDob}'.`
+    );
   }
 
   let icd10: string | null = null;
@@ -601,6 +672,25 @@ export function translateLegacyRecord(
       pushError("nhia_coverage.enrollee_id", "Invalid NHIA Enrollee ID format.");
     } else {
       nhiaEnrolleeId = cand;
+    }
+  }
+
+  if (input.referral) {
+    const refTarget = clean(input.referral.target_facility_name);
+    const refReason = clean(input.referral.reason);
+    if ((refTarget || refReason) && (refTarget.length < 2 || refReason.length < 2)) {
+      if (refTarget.length < 2) {
+        pushError(
+          "referral.target_facility_name",
+          "Referral Target Facility is required (min 2 characters) when Referral Reason is provided."
+        );
+      }
+      if (refReason.length < 2) {
+        pushError(
+          "referral.reason",
+          "Referral Reason is required (min 2 characters) when Referral Target Facility is provided."
+        );
+      }
     }
   }
 
@@ -646,9 +736,18 @@ export function translateLegacyRecord(
   });
 
   const immunizations = input.immunizations ?? [];
+  const normalizedImmDates = new Map<number, string>();
   immunizations.forEach((imm, idx) => {
     if (!clean(imm.vaccine_name)) {
       pushError(`immunizations.${idx}.vaccine_name`, "Each immunization entry requires vaccine_name.");
+    }
+    const rawAdminDate = clean(imm.administration_date);
+    if (rawAdminDate) {
+      try {
+        normalizedImmDates.set(idx, parseEncounterDatetime(rawAdminDate, false));
+      } catch (err) {
+        pushError(`immunizations.${idx}.administration_date`, (err as Error).message);
+      }
     }
   });
 
@@ -669,14 +768,12 @@ export function translateLegacyRecord(
       errors,
       fieldErrors,
       warnings: [],
-      checks: [
-        {
-          id: "validation",
-          status: "fail",
-          label: `Validation Failed (${fieldErrors[0].field})`,
-          detail: fieldErrors[0].message,
-        },
-      ],
+      checks: fieldErrors.slice(0, 4).map((fe, idx) => ({
+        id: idx === 0 ? "validation" : `validation-${idx}`,
+        status: "fail" as const,
+        label: `Validation Failed (${fe.field})`,
+        detail: fe.message,
+      })),
       patientResource: null,
       bundleResource: null,
     };
@@ -985,7 +1082,7 @@ export function translateLegacyRecord(
         ? INTERPRETATION_MAP[interpKey] || { code: "IND", display: clean(lab.interpretation) }
         : null;
       const numericVal = Number(lab.value);
-      const isNumeric = lab.value.trim() !== "" && !Number.isNaN(numericVal);
+      const isNumeric = lab.value.trim() !== "" && Number.isFinite(numericVal);
 
       entries.push({
         fullUrl: obsRef,
@@ -1060,7 +1157,7 @@ export function translateLegacyRecord(
         },
         patient: { reference: patientRef, display: fullName },
         encounter: { reference: encounterRef },
-        occurrenceDateTime: clean(imm.administration_date) || encounterDateIso,
+        occurrenceDateTime: normalizedImmDates.get(idx) ?? encounterDateIso,
         ...(clean(imm.lot_number) ? { lotNumber: clean(imm.lot_number) } : {}),
         ...(imm.dose_number != null ? { protocolApplied: [{ doseNumberPositiveInt: Number(imm.dose_number) }] } : {}),
       },
@@ -1196,13 +1293,16 @@ export function translateLegacyRecord(
     const cStatus = input.consent.status || "active";
     const cPurpose = input.consent.purpose || "TREAT";
     const age = computeAgeYears(isoDob);
-    const guardianName = anonymize ? null : clean(input.consent.guardian_name);
-    if (age < 18 && cStatus === "active" && !guardianName) {
+    const rawGuardianName = clean(input.consent.guardian_name) || null;
+    const hasGuardian = Boolean(rawGuardianName);
+    const guardianName = anonymize ? null : rawGuardianName;
+    if (age < 18 && cStatus === "active" && !hasGuardian) {
       consentWarnings.push(
         `GAID 2025 Minor Consent Check: Patient age is ${age} (<18); guardian_name should be captured.`
       );
     }
     const consentTime = input.consent.timestamp || new Date().toISOString();
+    const relLabel = clean(input.consent.guardian_relationship) || "Parent/Guardian";
     entries.push({
       fullUrl: `urn:uuid:${deterministicUuid(`consent:${encounterUuid}:${cStatus}`)}`,
       resource: {
@@ -1217,7 +1317,9 @@ export function translateLegacyRecord(
         dateTime: consentTime,
         performer: [
           guardianName
-            ? { display: `${guardianName} (${clean(input.consent.guardian_relationship) || "Parent/Guardian"})` }
+            ? { display: `${guardianName} (${relLabel})` }
+            : anonymize && hasGuardian
+            ? { display: `Parent/Guardian [REDACTED] (${relLabel})` }
             : { reference: patientRef, display: fullName },
         ],
         organization: [{ display: `HFR Facility ${facilityCode}` }],
@@ -1225,7 +1327,7 @@ export function translateLegacyRecord(
           coding: [{ system: "https://ndpc.gov.ng/ndpa-2023", code: "GAID-2025-ART18", display: "Nigeria Data Protection Act 2023 / GAID 2025 Article 18" }],
           text: "NDPA 2023 & GAID 2025",
         },
-        verification: [{ verified: cStatus === "active" && (age >= 18 || Boolean(guardianName)), verificationDate: consentTime }],
+        verification: [{ verified: cStatus === "active" && (age >= 18 || hasGuardian), verificationDate: consentTime }],
         provision: {
           type: cStatus === "active" ? "permit" : "deny",
           purpose: [{ system: "http://terminology.hl7.org/CodeSystem/v3-ActReason", code: cPurpose, display: cPurpose }],
@@ -1380,7 +1482,19 @@ export function buildIpsPatientSummary(
       {
         title: "Active Problems & Diagnoses",
         code: { coding: [{ system: "http://loinc.org", code: "11450-4", display: "Problem list - Reported" }] },
-        entry: condRefs,
+        ...(condRefs.length > 0
+          ? { entry: condRefs }
+          : {
+              emptyReason: {
+                coding: [
+                  {
+                    system: "http://terminology.hl7.org/CodeSystem/list-empty-reason",
+                    code: "nilknown",
+                    display: "No active problems recorded",
+                  },
+                ],
+              },
+            }),
       },
       {
         title: "Medication Summary",
@@ -1399,7 +1513,19 @@ export function buildIpsPatientSummary(
       {
         title: "Immunization History",
         code: { coding: [{ system: "http://loinc.org", code: "11369-6", display: "History of Immunization Narrative" }] },
-        ...(immRefs.length > 0 ? { entry: immRefs } : {}),
+        ...(immRefs.length > 0
+          ? { entry: immRefs }
+          : {
+              emptyReason: {
+                coding: [
+                  {
+                    system: "http://terminology.hl7.org/CodeSystem/list-empty-reason",
+                    code: "nilknown",
+                    display: "No immunizations recorded",
+                  },
+                ],
+              },
+            }),
       },
       ...(obsRefs.length > 0
         ? [

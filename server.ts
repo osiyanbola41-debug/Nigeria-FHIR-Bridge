@@ -184,15 +184,21 @@ function saveStore(state: OutboxStoreState): void {
   fs.writeFileSync(OUTBOX_STORE_PATH, JSON.stringify(state, null, 2), "utf-8");
 }
 
-function recordAudit(
+function updateStore<T>(mutator: (state: OutboxStoreState) => T): T {
+  const state = loadStore();
+  const res = mutator(state);
+  saveStore(state);
+  return res;
+}
+
+function buildAuditRecord(
   actionType: string,
   actor: string,
   resourceRef: string,
   outcomeDesc: string,
   outcome = "0",
   ndpaBreachAlert = false
-): void {
-  const store = loadStore();
+): AuditRecord {
   const timestamp = new Date().toISOString();
   const id = `AUD-${crypto.randomBytes(5).toString("hex").toUpperCase()}`;
   const event = {
@@ -216,7 +222,7 @@ function recordAudit(
       },
     ],
   };
-  store.audit_events.unshift({
+  return {
     id,
     timestamp,
     action: actionType,
@@ -225,9 +231,35 @@ function recordAudit(
     outcome,
     ndpa_breach_alert: ndpaBreachAlert,
     event,
+  };
+}
+
+function recordAudit(
+  actionType: string,
+  actor: string,
+  resourceRef: string,
+  outcomeDesc: string,
+  outcome = "0",
+  ndpaBreachAlert = false
+): void {
+  updateStore((store) => {
+    store.audit_events.unshift(
+      buildAuditRecord(actionType, actor, resourceRef, outcomeDesc, outcome, ndpaBreachAlert)
+    );
+    store.audit_events = store.audit_events.slice(0, 150);
   });
-  store.audit_events = store.audit_events.slice(0, 150);
-  saveStore(store);
+}
+
+function extractBundlePatientId(bundle: Record<string, unknown>, fallback: string): string {
+  const entries = Array.isArray(bundle.entry)
+    ? (bundle.entry as Array<{ resource?: Record<string, unknown> }>)
+    : [];
+  const patientEntry = entries.find((e) => e.resource?.resourceType === "Patient");
+  const identifiers = Array.isArray(patientEntry?.resource?.identifier)
+    ? (patientEntry?.resource?.identifier as Array<{ value?: string }>)
+    : [];
+  const mrVal = identifiers.slice(-1)[0]?.value;
+  return (mrVal && String(mrVal).trim()) || fallback || "Unknown";
 }
 
 function summarizeOutbox(items: OutboxItem[]) {
@@ -487,10 +519,14 @@ async function startServer() {
       res.status(422).json({ detail: result.errors.join(" | ") });
       return;
     }
+    const bundlePatientId = extractBundlePatientId(
+      result.bundleResource,
+      body.hospital_patient_id || "Unknown"
+    );
     recordAudit(
       anonymize ? "anonymize" : "translate",
       "API Client",
-      `Patient/${body.hospital_patient_id || "Unknown"}`,
+      `Patient/${bundlePatientId}`,
       `Translated bundle (preset=${profilePreset}, anonymize=${anonymize}).`
     );
     res.setHeader("Content-Type", "application/fhir+json");
@@ -508,10 +544,14 @@ async function startServer() {
       res.status(422).json({ detail: "Invalid encounter record; could not generate IPS summary." });
       return;
     }
+    const ipsPatientId = extractBundlePatientId(
+      summary.ips_bundle,
+      body.hospital_patient_id || "Unknown"
+    );
     recordAudit(
       "ips_export",
       "Clinic Clinician / Patient",
-      `Patient/${body.hospital_patient_id || "Unknown"}`,
+      `Patient/${ipsPatientId}`,
       `Exported IPS Document Bundle + offline QR card (anonymize=${anonymize}).`
     );
     res.json(summary);
@@ -653,12 +693,16 @@ async function startServer() {
     }
 
     const isPublicSandbox = FHIR_BASE_URL.toLowerCase().includes("hapi.fhir.org");
+    const syncPatientId = extractBundlePatientId(
+      result.bundleResource,
+      body.hospital_patient_id || "Unknown"
+    );
     const pushRes = await dispatchBundleUpstream(result.bundleResource);
     if (!pushRes.ok) {
       recordAudit(
         "dispatch_fail",
         "Sync Client",
-        `Patient/${body.hospital_patient_id || "Unknown"}`,
+        `Patient/${syncPatientId}`,
         pushRes.error,
         "8",
         pushRes.statusCode === 401 || pushRes.statusCode === 403
@@ -679,7 +723,7 @@ async function startServer() {
     recordAudit(
       "dispatch_ok",
       "Sync Client",
-      `Patient/${body.hospital_patient_id || "Unknown"}`,
+      `Patient/${syncPatientId}`,
       `HTTP ${pushRes.statusCode} synced to ${FHIR_BASE_URL}.`
     );
     res.json({
@@ -714,15 +758,10 @@ async function startServer() {
       return;
     }
 
-    const storedId =
-      String(
-        (
-          (
-            (result.bundleResource.entry as Array<{ resource?: { identifier?: Array<{ value?: string }> } }>)?.[0]
-              ?.resource?.identifier ?? []
-          ).slice(-1)[0]?.value
-        ) ?? body.hospital_patient_id
-      ) || "Unknown";
+    const storedId = extractBundlePatientId(
+      result.bundleResource,
+      body.hospital_patient_id || "Unknown"
+    );
 
     const nowIso = new Date().toISOString();
     const item: OutboxItem = {
@@ -743,18 +782,22 @@ async function startServer() {
       last_error: null,
     };
 
-    const store = loadStore();
-    store.items.unshift(item);
-    saveStore(store);
-    recordAudit(
-      "queue",
-      "Offline Outbox Worker",
-      `Outbox/${item.id}`,
-      `Queued Bundle for ${body.facility_code} (anonymize=${anonymize}).`
-    );
+    const updatedSummary = updateStore((store) => {
+      store.items.unshift(item);
+      store.audit_events.unshift(
+        buildAuditRecord(
+          "queue",
+          "Offline Outbox Worker",
+          `Outbox/${item.id}`,
+          `Queued Bundle for ${body.facility_code} (anonymize=${anonymize}).`
+        )
+      );
+      store.audit_events = store.audit_events.slice(0, 150);
+      return summarizeOutbox(store.items);
+    });
 
     const { bundle: _omit, ...meta } = item;
-    res.json({ queued: true, item: meta, summary: summarizeOutbox(store.items) });
+    res.json({ queued: true, item: meta, summary: updatedSummary });
   });
 
   app.get("/api/v1/outbox", (req, res) => {
@@ -769,84 +812,127 @@ async function startServer() {
     });
   });
 
-  app.post("/api/v1/outbox/retry", async (_req, res) => {
-    const store = loadStore();
-    const due = store.items.filter((i) => i.status === "pending" || i.status === "retrying");
+  app.post("/api/v1/outbox/retry", async (req, res) => {
+    const force = parseOptionalBool(req.query.force) ?? false;
+    const nowMs = Date.now();
+    const initialStore = loadStore();
+    const due = initialStore.items.filter((i) => {
+      if (i.status !== "pending" && i.status !== "retrying") return false;
+      if (force) return true;
+      const nextRetryMs = Date.parse(i.next_retry_at || "");
+      return Number.isNaN(nextRetryMs) || nextRetryMs <= nowMs;
+    });
     const backoffSeconds = [30, 120, 480, 1800, 7200];
+    let processedCount = 0;
 
-    for (const item of due) {
+    for (const candidate of due) {
+      const pushRes = await dispatchBundleUpstream(candidate.bundle);
+      updateStore((freshStore) => {
+        const item = freshStore.items.find((i) => i.id === candidate.id);
+        if (!item || item.status === "dispatched") return;
+        processedCount += 1;
+        item.attempts += 1;
+        item.updated_at = new Date().toISOString();
+        item.last_status_code = pushRes.statusCode;
+        if (pushRes.ok) {
+          item.status = "dispatched";
+          item.last_error = null;
+          freshStore.audit_events.unshift(
+            buildAuditRecord(
+              "dispatch_ok",
+              "Offline Outbox Worker",
+              `Outbox/${item.id}`,
+              `Dispatched cleanly on attempt ${item.attempts}.`
+            )
+          );
+        } else {
+          item.status = item.attempts >= item.max_attempts ? "dead_letter" : "retrying";
+          item.last_error = pushRes.error;
+          const delay = backoffSeconds[Math.min(item.attempts - 1, backoffSeconds.length - 1)];
+          item.next_retry_at = new Date(Date.now() + delay * 1000).toISOString();
+          freshStore.audit_events.unshift(
+            buildAuditRecord(
+              "dispatch_fail",
+              "Offline Outbox Worker",
+              `Outbox/${item.id}`,
+              `Retry failed (${item.status}): ${pushRes.error}`,
+              "4"
+            )
+          );
+        }
+        freshStore.audit_events = freshStore.audit_events.slice(0, 150);
+      });
+    }
+
+    const finalStore = loadStore();
+    res.json({
+      processed_count: processedCount,
+      summary: summarizeOutbox(finalStore.items),
+      items: finalStore.items.map(({ bundle: _b, ...rest }) => rest),
+    });
+  });
+
+  app.post("/api/v1/outbox/:itemId/retry", async (req, res) => {
+    const initialStore = loadStore();
+    const candidate = initialStore.items.find((i) => i.id === req.params.itemId);
+    if (!candidate) {
+      res.status(404).json({ detail: `Outbox item '${req.params.itemId}' not found.` });
+      return;
+    }
+    if (candidate.status === "dispatched") {
+      const { bundle: _b, ...meta } = candidate;
+      res.json({ item: meta, skipped: true, summary: summarizeOutbox(initialStore.items) });
+      return;
+    }
+
+    const backoffSeconds = [30, 120, 480, 1800, 7200];
+    const pushRes = await dispatchBundleUpstream(candidate.bundle);
+    const resultData = updateStore((freshStore) => {
+      const item = freshStore.items.find((i) => i.id === req.params.itemId);
+      if (!item) return null;
+      if (item.status === "dispatched") {
+        const { bundle: _b, ...meta } = item;
+        return { item: meta, skipped: true, summary: summarizeOutbox(freshStore.items) };
+      }
       item.attempts += 1;
       item.updated_at = new Date().toISOString();
-      const pushRes = await dispatchBundleUpstream(item.bundle);
       item.last_status_code = pushRes.statusCode;
       if (pushRes.ok) {
         item.status = "dispatched";
         item.last_error = null;
-        recordAudit(
-          "dispatch_ok",
-          "Offline Outbox Worker",
-          `Outbox/${item.id}`,
-          `Dispatched cleanly on attempt ${item.attempts}.`
+        freshStore.audit_events.unshift(
+          buildAuditRecord(
+            "dispatch_ok",
+            "Offline Outbox Worker",
+            `Outbox/${item.id}`,
+            `Manual retry dispatched cleanly on attempt ${item.attempts}.`
+          )
         );
       } else {
         item.status = item.attempts >= item.max_attempts ? "dead_letter" : "retrying";
         item.last_error = pushRes.error;
         const delay = backoffSeconds[Math.min(item.attempts - 1, backoffSeconds.length - 1)];
         item.next_retry_at = new Date(Date.now() + delay * 1000).toISOString();
-        recordAudit(
-          "dispatch_fail",
-          "Offline Outbox Worker",
-          `Outbox/${item.id}`,
-          `Retry failed (${item.status}): ${pushRes.error}`,
-          "4"
+        freshStore.audit_events.unshift(
+          buildAuditRecord(
+            "dispatch_fail",
+            "Offline Outbox Worker",
+            `Outbox/${item.id}`,
+            `Manual retry failed (${item.status}): ${pushRes.error}`,
+            "4"
+          )
         );
       }
-    }
-    saveStore(store);
-    res.json({
-      processed_count: due.length,
-      summary: summarizeOutbox(store.items),
-      items: store.items.map(({ bundle: _b, ...rest }) => rest),
+      freshStore.audit_events = freshStore.audit_events.slice(0, 150);
+      const { bundle: _b, ...meta } = item;
+      return { item: meta, summary: summarizeOutbox(freshStore.items) };
     });
-  });
 
-  app.post("/api/v1/outbox/:itemId/retry", async (req, res) => {
-    const store = loadStore();
-    const item = store.items.find((i) => i.id === req.params.itemId);
-    if (!item) {
+    if (!resultData) {
       res.status(404).json({ detail: `Outbox item '${req.params.itemId}' not found.` });
       return;
     }
-    const backoffSeconds = [30, 120, 480, 1800, 7200];
-    item.attempts += 1;
-    item.updated_at = new Date().toISOString();
-    const pushRes = await dispatchBundleUpstream(item.bundle);
-    item.last_status_code = pushRes.statusCode;
-    if (pushRes.ok) {
-      item.status = "dispatched";
-      item.last_error = null;
-      recordAudit(
-        "dispatch_ok",
-        "Offline Outbox Worker",
-        `Outbox/${item.id}`,
-        `Manual retry dispatched cleanly on attempt ${item.attempts}.`
-      );
-    } else {
-      item.status = item.attempts >= item.max_attempts ? "dead_letter" : "retrying";
-      item.last_error = pushRes.error;
-      const delay = backoffSeconds[Math.min(item.attempts - 1, backoffSeconds.length - 1)];
-      item.next_retry_at = new Date(Date.now() + delay * 1000).toISOString();
-      recordAudit(
-        "dispatch_fail",
-        "Offline Outbox Worker",
-        `Outbox/${item.id}`,
-        `Manual retry failed (${item.status}): ${pushRes.error}`,
-        "4"
-      );
-    }
-    saveStore(store);
-    const { bundle: _b, ...meta } = item;
-    res.json({ item: meta, summary: summarizeOutbox(store.items) });
+    res.json(resultData);
   });
 
   app.delete("/api/v1/outbox/dispatched", (_req, res) => {

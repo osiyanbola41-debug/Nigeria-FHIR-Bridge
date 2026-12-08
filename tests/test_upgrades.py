@@ -127,3 +127,110 @@ def test_synthetic_36_states_plus_fct_and_standalone_zip() -> None:
         assert "nigeria-fhir-bridge/.github/workflows/ci.yml" in names
         assert "nigeria-fhir-bridge/package.json" not in names
         assert "nigeria-fhir-bridge/server.ts" not in names
+
+
+def test_ips_empty_immunizations_satisfies_cmp1() -> None:
+    res = client.post(
+        "/api/v1/export/patient-summary",
+        json=_rich_visit(immunizations=[]),
+    )
+    assert res.status_code == 200
+    ips = res.json()["ips_bundle"]
+    comp = ips["entry"][0]["resource"]
+    imm_sec = next(s for s in comp["section"] if s["title"] == "Immunization History")
+    assert "emptyReason" in imm_sec
+    val = client.post("/api/v1/validate/fhir", json=ips).json()
+    assert val["base_fhir_r4_valid"] is True
+    assert any(c["rule_id"] == "IPS-COMPOSITION-CMP1" and c["status"] == "pass" for c in val["checks"])
+
+
+def test_anonymized_audit_events_do_not_leak_raw_patient_id() -> None:
+    raw_id = "LGH/2026/08419"
+    res1 = client.post("/api/v1/translate/bundle?anonymize=true", json=_rich_visit())
+    assert res1.status_code == 200
+    res2 = client.post("/api/v1/export/patient-summary?anonymize=true", json=_rich_visit())
+    assert res2.status_code == 200
+
+    events = client.get("/api/v1/audit/events?limit=10").json()["events"]
+    recent_refs = [ev["resource_ref"] for ev in events[:2]]
+    assert all(ref.startswith("Patient/MR-ANON-") for ref in recent_refs)
+    assert all(raw_id not in ref for ref in recent_refs)
+
+
+def test_non_finite_lab_values_fallback_to_value_string() -> None:
+    visit = _rich_visit(
+        lab_results=[
+            {"test_name": "Viral Load", "value": "Infinity"},
+            {"test_name": "Negative Overflow", "value": "-Infinity"},
+            {"test_name": "Control Test", "value": "NaN"},
+        ]
+    )
+    bundle = translate_visit_bundle(visit)
+    lab_obs = [
+        e["resource"]
+        for e in bundle["entry"]
+        if e["resource"]["resourceType"] == "Observation"
+        and e["resource"]["category"][0]["coding"][0]["code"] == "laboratory"
+    ]
+    assert len(lab_obs) == 3
+    assert [obs["valueString"] for obs in lab_obs] == ["Infinity", "-Infinity", "NaN"]
+
+
+def test_minor_consent_verified_preserved_and_warnings_propagated_under_anonymize() -> None:
+    from app.mapper import map_encounter_bundle
+    from app.schemas import LegacyEncounterRecord
+
+    minor_with_guardian = LegacyEncounterRecord(
+        **_rich_visit(
+            date_of_birth="10/05/2018",
+            consent={"status": "active", "purpose": "TREAT", "guardian_name": "Mrs. Ngozi Adebayo"},
+        )
+    )
+    bundle = map_encounter_bundle(minor_with_guardian, anonymize=True)
+    consent = next(e["resource"] for e in bundle["entry"] if e["resource"]["resourceType"] == "Consent")
+    assert consent["verification"][0]["verified"] is True
+    assert "Ngozi" not in consent["performer"][0]["display"]
+    assert not any("Minor Consent" in w for w in minor_with_guardian.warnings)
+
+    minor_no_guardian = LegacyEncounterRecord(
+        **_rich_visit(
+            date_of_birth="10/05/2018",
+            consent={"status": "active", "purpose": "TREAT", "guardian_name": None},
+        )
+    )
+    bundle2 = map_encounter_bundle(minor_no_guardian, anonymize=True)
+    consent2 = next(e["resource"] for e in bundle2["entry"] if e["resource"]["resourceType"] == "Consent")
+    assert consent2["verification"][0]["verified"] is False
+    assert any("Minor Consent" in w for w in minor_no_guardian.warnings)
+
+
+def test_validator_handles_empty_coding_arrays_and_null_subobjects_without_500() -> None:
+    payload = {
+        "resourceType": "Bundle",
+        "type": "transaction",
+        "entry": [
+            {
+                "fullUrl": "urn:uuid:11111111-1111-4111-8111-111111111111",
+                "resource": {
+                    "resourceType": "Patient",
+                    "identifier": [{"type": {"coding": []}, "value": "MR-1"}],
+                    "birthDate": "1990-01-01",
+                    "address": [None],
+                    "meta": None,
+                },
+            },
+            {
+                "fullUrl": "urn:uuid:22222222-2222-4222-8222-222222222222",
+                "resource": {
+                    "resourceType": "Encounter",
+                    "status": "finished",
+                    "period": None,
+                    "serviceProvider": None,
+                },
+            },
+        ],
+    }
+    res = client.post("/api/v1/validate/fhir", json=payload)
+    assert res.status_code == 200
+    assert res.json()["base_fhir_r4_valid"] is False
+
