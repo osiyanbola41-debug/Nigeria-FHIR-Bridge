@@ -15,10 +15,7 @@ import {
 } from "lucide-react";
 import {
   translateLegacyRecord,
-  type ImmunizationInput,
-  type LabResultInput,
   type LegacyEncounterInput,
-  type MedicationInput,
   type VisitType,
 } from "./fhirMapper";
 import {
@@ -26,6 +23,7 @@ import {
   CANONICAL_FIELDS,
   parseCsvRows,
   runBatchTranslation,
+  validateColumnMapping,
   type BatchRowResult,
 } from "./batchParser";
 import { validateFhirPayload, type FhirValidationReport } from "./validator";
@@ -34,7 +32,7 @@ import { generateClientSnippet, type SnippetLanguage } from "./codeSnippets";
 type AppTab = "translator" | "batch" | "validator" | "reference";
 type OutputMode = "bundle" | "patient" | SnippetLanguage;
 type BatchInputFormat = "csv" | "json";
-type BatchRowFilter = "all" | "valid" | "error";
+type BatchRowFilter = "all" | "ok" | "error";
 
 interface RepoFile {
   path: string;
@@ -190,7 +188,7 @@ const SAMPLE_PRESETS: Record<string, { label: string; data: LegacyEncounterInput
 const SAMPLE_BATCH_CSV = [
   "HFR_Code,Folder_No,NIN_No,Last_Name,First_Names,Sex,DOB_DMY,GSM,Street,LGA_Name,State_Name,Visit_Date,Care_Setting,Diagnosis,ICD10,Temp_C,MUAC_cm",
   "NG-LA-HFR-00412,LGH/2026/08419,28491038471,Adebayo,Chinedu Oluwaseun,M,14/08/1988,0803 123 4567,14 Bode Thomas St,Surulere,Lagos,2026-10-14,outpatient,Uncomplicated Plasmodium falciparum malaria,B50.9,38.6,",
-  "NG-KN-HFR-00108,AKTH/PED/2026/0314,,Ibrahim,Zainab Sadiq,F,18/03/2025,0708-555-0192,22 Zoo Road,Tarauni,Kano,2026-10-15,outpatient,Routine childhood immunization encounter,Z23,36.8,13.2",
+  "NG-KN-HFR-00108,AKTH/PED/2026/0314,,Ibrahim,Zainab Sadiq,F,18/03/2025,,22 Zoo Road,Tarauni,Kano,2026-10-15,outpatient,Routine childhood immunization encounter,Z23,36.8,13.2",
   "NG-FC-HFR-00019,NHA/2026/09912,12345,Okafor,Emeka John,M,22/05/1982,0803111,10 Garki Road,Abuja Municipal,FCT Abuja,2026-10-15,emergency,Acute chest pain,R07.9,37.2,",
 ].join("\n");
 
@@ -222,21 +220,52 @@ const BROKEN_FHIR_SAMPLE = {
 };
 
 const API_ENDPOINTS = [
-  { method: "GET", path: "/health", desc: "Service status and target FHIR server" },
-  { method: "POST", path: "/api/v1/translate/patient", desc: "Legacy demographics -> FHIR R4 Patient JSON" },
-  { method: "POST", path: "/api/v1/translate/bundle", desc: "Full clinical visit -> atomic FHIR R4 transaction Bundle" },
-  { method: "POST", path: "/api/v1/translate/batch", desc: "Batch JSON records + custom EMR column mapping" },
-  { method: "POST", path: "/api/v1/translate/csv", desc: "Raw CSV clinic export + custom EMR column mapping" },
-  { method: "POST", path: "/api/v1/validate/fhir", desc: "Nigeria Core FHIR R4 schema & referential validator" },
-  { method: "POST", path: "/api/v1/sync/bundle", desc: "Translate and push Bundle to HAPI FHIR server" },
+  {
+    method: "GET",
+    path: "/health",
+    desc: "Service status, environment_mode (sandbox/production), max_batch_rows, and FHIR target",
+  },
+  {
+    method: "POST",
+    path: "/api/v1/translate/patient",
+    desc: "Legacy demographics -> Base HL7 FHIR R4 Patient JSON (optional ?include_profile_meta=true)",
+  },
+  {
+    method: "POST",
+    path: "/api/v1/translate/bundle",
+    desc: "Full clinical visit -> atomic FHIR R4 transaction Bundle (Patient, Encounter, Condition, Vitals, Labs, EPI, Rx)",
+  },
+  {
+    method: "POST",
+    path: "/api/v1/translate/batch",
+    desc: "Batch JSON records with upfront column_mapping checks, 500-row cap, and per-row error diagnostics",
+  },
+  {
+    method: "POST",
+    path: "/api/v1/translate/csv",
+    desc: "Raw CSV clinic export with upfront column_mapping checks and row-isolated error reporting",
+  },
+  {
+    method: "POST",
+    path: "/api/v1/validate/fhir",
+    desc: "Two-tier Base FHIR R4B schema & Nigeria-Core reference advisory validator (?require_profile_meta=true)",
+  },
+  {
+    method: "POST",
+    path: "/api/v1/sync/bundle",
+    desc: "Translate and push Bundle to configured HAPI FHIR server with structured OperationOutcome errors",
+  },
 ];
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>("translator");
   const [formData, setFormData] = useState<LegacyEncounterInput>(SAMPLE_PRESETS.lagos.data);
+  const [includeProfileMeta, setIncludeProfileMeta] = useState<boolean>(false);
   const [outputMode, setOutputMode] = useState<OutputMode>("bundle");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [fhirTarget, setFhirTarget] = useState<string>("https://hapi.fhir.org/baseR4");
+  const [environmentMode, setEnvironmentMode] = useState<string>("sandbox");
+  const [maxBatchRows, setMaxBatchRows] = useState<number>(500);
   const [syncState, setSyncState] = useState<SyncState>({
     status: "idle",
     summary: "",
@@ -262,26 +291,46 @@ export default function App() {
   });
 
   // Validator state
+  const [requireProfileMeta, setRequireProfileMeta] = useState<boolean>(false);
   const [validatorJsonText, setValidatorJsonText] = useState<string>(() =>
-    JSON.stringify(translateLegacyRecord(SAMPLE_PRESETS.lagos.data).bundleResource ?? {}, null, 2)
+    JSON.stringify(
+      translateLegacyRecord(SAMPLE_PRESETS.lagos.data, { includeProfileMeta: false })
+        .bundleResource ?? {},
+      null,
+      2
+    )
   );
   const [validatorReport, setValidatorReport] = useState<FhirValidationReport | null>(() =>
-    validateFhirPayload(translateLegacyRecord(SAMPLE_PRESETS.lagos.data).bundleResource ?? {})
+    validateFhirPayload(
+      translateLegacyRecord(SAMPLE_PRESETS.lagos.data, { includeProfileMeta: false })
+        .bundleResource ?? {},
+      { requireProfileMeta: false }
+    )
   );
   const [validatorParseError, setValidatorParseError] = useState<string | null>(null);
 
   // Repo explorer state
   const [repoFiles, setRepoFiles] = useState<RepoFile[]>([]);
-  const [selectedFilePath, setSelectedFilePath] = useState<string>("app/mapper.py");
+  const [selectedFilePath, setSelectedFilePath] = useState<string>("app/normalizers.py");
   const [repoLoading, setRepoLoading] = useState<boolean>(false);
 
-  const translation = useMemo(() => translateLegacyRecord(formData), [formData]);
+  const translation = useMemo(
+    () => translateLegacyRecord(formData, { includeProfileMeta }),
+    [formData, includeProfileMeta]
+  );
+
+  const isPublicSandbox = useMemo(
+    () => fhirTarget.toLowerCase().includes("hapi.fhir.org") || environmentMode === "sandbox",
+    [fhirTarget, environmentMode]
+  );
 
   useEffect(() => {
     fetch("/health")
       .then((res) => res.json())
       .then((data) => {
         if (data?.fhir_base_url) setFhirTarget(data.fhir_base_url);
+        if (data?.environment_mode) setEnvironmentMode(data.environment_mode);
+        if (typeof data?.max_batch_rows === "number") setMaxBatchRows(data.max_batch_rows);
       })
       .catch(() => {});
   }, []);
@@ -307,7 +356,11 @@ export default function App() {
     try {
       const parsedJson = JSON.parse(batchRawText);
       if (!Array.isArray(parsedJson)) {
-        return { headers: [], rows: [], parseError: "JSON batch input must be an array of objects." };
+        return {
+          headers: [],
+          rows: [],
+          parseError: "JSON batch input must be an array of objects.",
+        };
       }
       const keySet = new Set<string>();
       parsedJson.forEach((item) => {
@@ -325,15 +378,29 @@ export default function App() {
     }
   }, [batchFormat, batchRawText]);
 
+  const mappingValidation = useMemo(() => {
+    if (parsedBatchSource.headers.length === 0) return null;
+    return validateColumnMapping(columnMapping, parsedBatchSource.headers);
+  }, [columnMapping, parsedBatchSource.headers]);
+
+  const batchLimitExceeded = parsedBatchSource.rows.length > maxBatchRows;
+
   const batchResult = useMemo(() => {
-    if (parsedBatchSource.parseError || parsedBatchSource.rows.length === 0) return null;
-    return runBatchTranslation(parsedBatchSource.rows, columnMapping);
-  }, [parsedBatchSource, columnMapping]);
+    if (
+      parsedBatchSource.parseError ||
+      parsedBatchSource.rows.length === 0 ||
+      batchLimitExceeded ||
+      (mappingValidation && !mappingValidation.valid)
+    ) {
+      return null;
+    }
+    return runBatchTranslation(parsedBatchSource.rows, columnMapping, { includeProfileMeta });
+  }, [parsedBatchSource, columnMapping, includeProfileMeta, batchLimitExceeded, mappingValidation]);
 
   const filteredBatchRows = useMemo(() => {
     if (!batchResult) return [];
-    if (batchFilter === "valid") return batchResult.results.filter((r) => r.ok);
-    if (batchFilter === "error") return batchResult.results.filter((r) => !r.ok);
+    if (batchFilter === "ok") return batchResult.results.filter((r) => r.status === "ok");
+    if (batchFilter === "error") return batchResult.results.filter((r) => r.status === "error");
     return batchResult.results;
   }, [batchResult, batchFilter]);
 
@@ -364,17 +431,19 @@ export default function App() {
 
   const activeOutputText = useMemo(() => {
     if (outputMode === "curl" || outputMode === "python" || outputMode === "node") {
-      const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:8000";
+      const origin =
+        typeof window !== "undefined" ? window.location.origin : "http://localhost:8000";
       return generateClientSnippet(outputMode, origin, formData);
     }
     if (!translation.ok) {
       return JSON.stringify(
         {
           resourceType: "OperationOutcome",
-          issue: translation.errors.map((msg) => ({
+          issue: translation.fieldErrors.map((err) => ({
             severity: "error",
             code: "invalid",
-            diagnostics: msg,
+            expression: [err.field],
+            diagnostics: err.message,
           })),
         },
         null,
@@ -410,17 +479,20 @@ export default function App() {
       payload: null,
     });
     try {
-      const res = await fetch("/api/v1/sync/bundle", {
+      const qs = includeProfileMeta ? "?include_profile_meta=true" : "";
+      const res = await fetch(`/api/v1/sync/bundle${qs}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(formData),
       });
       const data = await res.json();
       if (!res.ok) {
+        const detail = data?.detail ?? data;
+        const errType = detail?.error_type ? `[${detail.error_type}] ` : "";
         setSyncState({
           status: "error",
-          summary: data?.detail?.error || JSON.stringify(data?.detail || data),
-          payload: data?.detail?.operation_outcome || null,
+          summary: `${errType}${detail?.error || JSON.stringify(detail)}`,
+          payload: detail?.operation_outcome || detail?.issues || null,
         });
         return;
       }
@@ -476,11 +548,12 @@ export default function App() {
     }
   };
 
-  const handleRunValidator = () => {
+  const runValidator = (strictMetaOverride?: boolean) => {
+    const strictMeta = strictMetaOverride ?? requireProfileMeta;
     try {
       const parsed = JSON.parse(validatorJsonText) as Record<string, unknown>;
       setValidatorParseError(null);
-      setValidatorReport(validateFhirPayload(parsed));
+      setValidatorReport(validateFhirPayload(parsed, { requireProfileMeta: strictMeta }));
     } catch (err) {
       setValidatorParseError(`Invalid JSON syntax: ${(err as Error).message}`);
       setValidatorReport(null);
@@ -576,11 +649,13 @@ export default function App() {
                   Clinical EMR to HL7 FHIR R4 Developer Workbench
                 </h1>
                 <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                  <span>NDHI & Nigeria Core R4</span>
+                  <span>Base HL7 FHIR R4</span>
                   <span aria-hidden="true">·</span>
-                  <span>Patient, Encounter, Condition, Vitals, Labs, Immunization, MedicationRequest</span>
+                  <span>Reference Target: digitalhealth-gov-ng/Nigeria-Core</span>
                   <span aria-hidden="true">·</span>
-                  <span className="font-mono text-slate-600">Target: {fhirTarget}</span>
+                  <span className="font-mono text-slate-600">
+                    {environmentMode.toUpperCase()}: {fhirTarget}
+                  </span>
                 </div>
               </div>
 
@@ -604,7 +679,7 @@ export default function App() {
                 <div className="px-5 py-4 border-b border-slate-200">
                   <h2 className="text-sm font-bold text-slate-900">01. Legacy Clinic Visit Record</h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Edit demographics, vitals, labs, immunizations, or prescriptions
+                    Synthetic records only · Day-first dates (DD/MM/YYYY) and ISO dates supported
                   </p>
                 </div>
 
@@ -676,7 +751,9 @@ export default function App() {
                         />
                       </label>
                       <label className="block">
-                        <span className="block text-xs font-semibold text-slate-600 mb-1">Date of Birth</span>
+                        <span className="block text-xs font-semibold text-slate-600 mb-1">
+                          Date of Birth <span className="font-normal text-slate-400">DD/MM/YYYY or ISO</span>
+                        </span>
                         <input
                           type="text"
                           value={formData.date_of_birth}
@@ -685,10 +762,16 @@ export default function App() {
                         />
                       </label>
                       <label className="block sm:col-span-2">
-                        <span className="block text-xs font-semibold text-slate-600 mb-1">Mobile Phone</span>
+                        <span className="block text-xs font-semibold text-slate-600 mb-1">
+                          Mobile Phone
+                          <span className="font-normal text-slate-400 ml-1">
+                            Optional · E.164 +234 (blank omits Patient.telecom)
+                          </span>
+                        </span>
                         <input
                           type="text"
-                          value={formData.phone_number}
+                          placeholder="e.g. 0803 123 4567 or leave blank"
+                          value={formData.phone_number ?? ""}
                           onChange={(e) => updateField("phone_number", e.target.value)}
                           className="w-full h-9 px-3 text-sm font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:border-emerald-700"
                         />
@@ -897,7 +980,7 @@ export default function App() {
                   {/* Immunizations */}
                   <div className="pt-4 border-t border-slate-100">
                     <div className="flex items-center justify-between mb-2">
-                      <h3 className="text-xs font-bold text-slate-700">Immunizations (Nigeria EPI)</h3>
+                      <h3 className="text-xs font-bold text-slate-700">Immunizations (Routine EPI)</h3>
                       <button
                         type="button"
                         onClick={() =>
@@ -1025,7 +1108,10 @@ export default function App() {
                           value={med.duration_days ?? ""}
                           onChange={(e) => {
                             const next = [...(formData.medications ?? [])];
-                            next[idx] = { ...next[idx], duration_days: e.target.value ? Number(e.target.value) : null };
+                            next[idx] = {
+                              ...next[idx],
+                              duration_days: e.target.value ? Number(e.target.value) : null,
+                            };
                             updateField("medications", next);
                           }}
                           className="col-span-2 h-8 px-2 text-xs font-mono border border-slate-300 rounded"
@@ -1055,35 +1141,47 @@ export default function App() {
                       02. Validated FHIR R4 Output & Client Snippets
                     </h2>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Switch between HL7 FHIR R4 JSON and copy-ready API client code
+                      Base HL7 FHIR R4 by default · toggle Meta.profile for reference URIs
                     </p>
                   </div>
 
-                  <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg" role="tablist">
-                    {(
-                      [
-                        { id: "bundle", label: "Bundle" },
-                        { id: "patient", label: "Patient" },
-                        { id: "curl", label: "cURL" },
-                        { id: "python", label: "Python" },
-                        { id: "node", label: "Node.js" },
-                      ] as const
-                    ).map((mode) => (
-                      <button
-                        key={mode.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={outputMode === mode.id}
-                        onClick={() => setOutputMode(mode.id)}
-                        className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                          outputMode === mode.id
-                            ? "bg-white text-slate-900 shadow-sm"
-                            : "text-slate-600 hover:text-slate-900"
-                        }`}
-                      >
-                        {mode.label}
-                      </button>
-                    ))}
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={includeProfileMeta}
+                        onChange={(e) => setIncludeProfileMeta(e.target.checked)}
+                        className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-700"
+                      />
+                      Include Reference Meta.profile
+                    </label>
+
+                    <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg" role="tablist">
+                      {(
+                        [
+                          { id: "bundle", label: "Bundle" },
+                          { id: "patient", label: "Patient" },
+                          { id: "curl", label: "cURL" },
+                          { id: "python", label: "Python" },
+                          { id: "node", label: "Node.js" },
+                        ] as const
+                      ).map((mode) => (
+                        <button
+                          key={mode.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={outputMode === mode.id}
+                          onClick={() => setOutputMode(mode.id)}
+                          className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                            outputMode === mode.id
+                              ? "bg-white text-slate-900 shadow-sm"
+                              : "text-slate-600 hover:text-slate-900"
+                          }`}
+                        >
+                          {mode.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
 
@@ -1114,9 +1212,30 @@ export default function App() {
                     })}
                   </div>
 
-                  <pre className="bg-slate-900 text-slate-100 rounded-lg p-4 text-xs leading-relaxed overflow-auto max-h-[540px] font-mono">
+                  {translation.ok && translation.warnings.length > 0 && (
+                    <div className="flex items-start gap-2.5 p-3 rounded-lg border border-amber-200 bg-amber-50 text-amber-950 text-xs">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+                      <div>
+                        <div className="font-bold">Non-Blocking Normalization Advisory</div>
+                        <div className="mt-0.5">{translation.warnings.join(" ")}</div>
+                      </div>
+                    </div>
+                  )}
+
+                  <pre className="bg-slate-900 text-slate-100 rounded-lg p-4 text-xs leading-relaxed overflow-auto max-h-[520px] font-mono">
                     {activeOutputText}
                   </pre>
+
+                  {isPublicSandbox && (
+                    <div className="flex items-start gap-2.5 p-3 rounded-lg border border-amber-200 bg-amber-50 text-amber-950 text-xs">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+                      <div>
+                        <span className="font-bold">Public Sandbox Notice:</span> Configured target{" "}
+                        <span className="font-mono">{fhirTarget}</span> is a public test server.
+                        Only push synthetic test data—never real patient PHI.
+                      </div>
+                    </div>
+                  )}
 
                   <div className="flex flex-wrap items-center gap-2.5 pt-1">
                     <button
@@ -1147,8 +1266,9 @@ export default function App() {
                       type="button"
                       disabled={!translation.ok}
                       onClick={() => {
-                        setValidatorJsonText(JSON.stringify(translation.bundleResource ?? {}, null, 2));
-                        setValidatorReport(validateFhirPayload(translation.bundleResource ?? {}));
+                        const json = translation.bundleResource ?? {};
+                        setValidatorJsonText(JSON.stringify(json, null, 2));
+                        setValidatorReport(validateFhirPayload(json, { requireProfileMeta }));
                         setValidatorParseError(null);
                         setActiveTab("validator");
                       }}
@@ -1165,7 +1285,11 @@ export default function App() {
                       className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                     >
                       <Send className="w-3.5 h-3.5" />
-                      {syncState.status === "loading" ? "Syncing..." : "Test Push to HAPI FHIR"}
+                      {syncState.status === "loading"
+                        ? "Syncing..."
+                        : isPublicSandbox
+                        ? "Test Push to Sandbox"
+                        : "Push to FHIR Server"}
                     </button>
                   </div>
 
@@ -1202,7 +1326,8 @@ export default function App() {
                   Batch CSV / JSON Converter & Custom EMR Column Mapper
                 </h1>
                 <p className="text-xs text-slate-500 mt-1">
-                  Upload or paste clinic exports with custom column headers, save reusable mapping presets, and export validated FHIR R4 Bundles.
+                  Upfront column_mapping validation, max{" "}
+                  <span className="font-mono tabular-nums">{maxBatchRows}</span> rows per batch, and row-isolated error & warning diagnostics.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1257,6 +1382,12 @@ export default function App() {
                     {parsedBatchSource.parseError && (
                       <div className="mt-2 text-xs text-red-700 font-medium">{parsedBatchSource.parseError}</div>
                     )}
+                    {batchLimitExceeded && (
+                      <div className="mt-2 p-2.5 rounded-lg border border-red-200 bg-red-50 text-xs text-red-900">
+                        Batch contains <span className="font-mono font-bold">{parsedBatchSource.rows.length}</span> rows, exceeding the{" "}
+                        <span className="font-mono font-bold">{maxBatchRows}</span>-row per-request limit.
+                      </div>
+                    )}
                   </div>
                 </section>
 
@@ -1276,6 +1407,27 @@ export default function App() {
                   </div>
 
                   <div className="p-4 space-y-3">
+                    {mappingValidation && !mappingValidation.valid && (
+                      <div className="p-3 rounded-lg border border-red-200 bg-red-50 text-red-950 text-xs space-y-1">
+                        <div className="font-bold flex items-center gap-1.5">
+                          <AlertCircle className="w-4 h-4 text-red-700 shrink-0" />
+                          Upfront Column Mapping Error (HTTP 422 in API)
+                        </div>
+                        {mappingValidation.unknown_target_fields.length > 0 && (
+                          <div>
+                            Unknown targets:{" "}
+                            <span className="font-mono">{mappingValidation.unknown_target_fields.join(", ")}</span>
+                          </div>
+                        )}
+                        {mappingValidation.missing_required_mappings.length > 0 && (
+                          <div>
+                            Missing required mappings:{" "}
+                            <span className="font-mono">{mappingValidation.missing_required_mappings.join(", ")}</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     <div className="flex flex-wrap gap-2">
                       <input
                         type="text"
@@ -1324,12 +1476,12 @@ export default function App() {
                                 [header]: e.target.value,
                               }))
                             }
-                            className="w-52 h-8 px-2 text-xs border border-slate-300 rounded bg-white"
+                            className="w-56 h-8 px-2 text-xs border border-slate-300 rounded bg-white"
                           >
                             <option value="__ignore__">— Ignore Column —</option>
                             {CANONICAL_FIELDS.map((f) => (
                               <option key={f.key} value={f.key}>
-                                {f.label} ({f.key})
+                                {f.label} ({f.key}){f.required ? " *" : ""}
                               </option>
                             ))}
                           </select>
@@ -1349,10 +1501,13 @@ export default function App() {
                         Total: <span className="font-mono tabular-nums">{batchResult?.total ?? 0}</span>
                       </span>
                       <span className="font-semibold text-emerald-700">
-                        Valid: <span className="font-mono tabular-nums">{batchResult?.valid_count ?? 0}</span>
+                        Succeeded: <span className="font-mono tabular-nums">{batchResult?.succeeded ?? 0}</span>
                       </span>
                       <span className="font-semibold text-red-700">
-                        Errors: <span className="font-mono tabular-nums">{batchResult?.error_count ?? 0}</span>
+                        Failed: <span className="font-mono tabular-nums">{batchResult?.failed ?? 0}</span>
+                      </span>
+                      <span className="font-semibold text-amber-700">
+                        Warnings: <span className="font-mono tabular-nums">{batchResult?.warnings_count ?? 0}</span>
                       </span>
                     </div>
 
@@ -1361,8 +1516,8 @@ export default function App() {
                         {(
                           [
                             { id: "all", label: "All" },
-                            { id: "valid", label: "Valid" },
-                            { id: "error", label: "Errors" },
+                            { id: "ok", label: "Succeeded" },
+                            { id: "error", label: "Failed" },
                           ] as const
                         ).map((f) => (
                           <button
@@ -1379,10 +1534,12 @@ export default function App() {
                       </div>
                       <button
                         type="button"
-                        disabled={!batchResult || batchResult.valid_count === 0}
+                        disabled={!batchResult || batchResult.succeeded === 0}
                         onClick={() => {
                           if (!batchResult) return;
-                          const bundles = batchResult.results.filter((r) => r.ok && r.bundle).map((r) => r.bundle);
+                          const bundles = batchResult.results
+                            .filter((r) => r.status === "ok" && r.bundle)
+                            .map((r) => r.bundle);
                           handleDownloadJson(bundles, "nigeria-fhir-batch-bundles.json");
                         }}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white rounded-lg cursor-pointer whitespace-nowrap"
@@ -1399,7 +1556,7 @@ export default function App() {
                         <tr className="border-b border-slate-200 bg-slate-50 text-xs font-bold text-slate-600">
                           <th className="py-2.5 px-4">Row</th>
                           <th className="py-2.5 px-4">Folder ID</th>
-                          <th className="py-2.5 px-4">Validation Status</th>
+                          <th className="py-2.5 px-4">Status & Row Diagnostics</th>
                           <th className="py-2.5 px-4 text-right">Resources</th>
                           <th className="py-2.5 px-4 text-right">Action</th>
                         </tr>
@@ -1408,29 +1565,62 @@ export default function App() {
                         {filteredBatchRows.length === 0 ? (
                           <tr>
                             <td colSpan={5} className="py-8 text-center text-slate-500">
-                              No rows match the selected filter.
+                              {mappingValidation && !mappingValidation.valid
+                                ? "Resolve required column_mapping fields to translate rows."
+                                : batchLimitExceeded
+                                ? `Reduce batch size below ${maxBatchRows} rows.`
+                                : "No rows match the selected filter."}
                             </td>
                           </tr>
                         ) : (
                           filteredBatchRows.map((row) => (
                             <tr key={row.row_index} className="hover:bg-slate-50/70">
-                              <td className="py-2.5 px-4 font-mono tabular-nums text-slate-600">{row.row_index}</td>
-                              <td className="py-2.5 px-4 font-mono font-semibold text-slate-900">{row.hospital_patient_id}</td>
+                              <td className="py-2.5 px-4 font-mono tabular-nums text-slate-600">
+                                {row.row_index}
+                              </td>
+                              <td className="py-2.5 px-4 font-mono font-semibold text-slate-900">
+                                {row.hospital_patient_id}
+                              </td>
                               <td className="py-2.5 px-4">
-                                {row.ok ? (
-                                  <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold">
-                                    <CheckCircle2 className="w-3.5 h-3.5" /> PASS
-                                  </span>
+                                {row.status === "ok" ? (
+                                  <div className="space-y-1">
+                                    <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold">
+                                      <CheckCircle2 className="w-3.5 h-3.5" /> OK
+                                    </span>
+                                    {row.warnings.length > 0 && (
+                                      <div className="text-[11px] text-amber-800">
+                                        Warning: {row.warnings.join(" ")}
+                                      </div>
+                                    )}
+                                  </div>
                                 ) : (
-                                  <span className="inline-flex items-start gap-1.5 text-red-700">
-                                    <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                                    <span>{row.errors.join(" | ")}</span>
-                                  </span>
+                                  <div className="space-y-1 text-red-700">
+                                    <div className="inline-flex items-start gap-1.5">
+                                      <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                                      <span>
+                                        {row.field && (
+                                          <span className="font-mono font-bold mr-1">[{row.field}]</span>
+                                        )}
+                                        {row.message}
+                                      </span>
+                                    </div>
+                                    {row.errors.length > 1 && (
+                                      <div className="text-[11px] text-red-600 pl-5">
+                                        +{row.errors.length - 1} additional field error(s):{" "}
+                                        {row.errors
+                                          .slice(1)
+                                          .map((e) => `${e.field}`)
+                                          .join(", ")}
+                                      </div>
+                                    )}
+                                  </div>
                                 )}
                               </td>
-                              <td className="py-2.5 px-4 text-right font-mono tabular-nums">{row.resource_count}</td>
+                              <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                                {row.resource_count}
+                              </td>
                               <td className="py-2.5 px-4 text-right">
-                                {row.ok && row.bundle && (
+                                {row.status === "ok" && row.bundle && (
                                   <button
                                     type="button"
                                     onClick={() => setInspectedRow(row)}
@@ -1472,26 +1662,40 @@ export default function App() {
           </div>
         )}
 
-        {/* TAB 3: NIGERIA CORE FHIR VALIDATOR */}
+        {/* TAB 3: TWO-TIER FHIR R4 SCHEMA & REFERENCE VALIDATOR */}
         {activeTab === "validator" && (
           <div className="space-y-5">
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
               <div>
                 <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-                  Nigeria Core FHIR R4 Schema Validator
+                  HL7 FHIR R4 & Reference Advisory Validator
                 </h1>
                 <p className="text-xs text-slate-500 mt-1">
-                  Inspect any FHIR R4 Patient or Transaction Bundle against Nigeria Core profile URIs, NIN/MR slicing, E.164 phones, LOINC vitals, and urn:uuid reference integrity.
+                  Separates strict Base HL7 FHIR R4 structure checks from non-blocking advisories aligned with digitalhealth-gov-ng/Nigeria-Core.
                 </p>
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <label className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium bg-white border border-slate-200 rounded-lg text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={requireProfileMeta}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setRequireProfileMeta(next);
+                      runValidator(next);
+                    }}
+                    className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-700"
+                  />
+                  Require Meta.profile (Strict)
+                </label>
+
                 <button
                   type="button"
                   onClick={() => {
-                    const text = JSON.stringify(translation.bundleResource ?? {}, null, 2);
-                    setValidatorJsonText(text);
+                    const target = translation.bundleResource ?? {};
+                    setValidatorJsonText(JSON.stringify(target, null, 2));
                     setValidatorParseError(null);
-                    setValidatorReport(validateFhirPayload(translation.bundleResource ?? {}));
+                    setValidatorReport(validateFhirPayload(target, { requireProfileMeta }));
                   }}
                   className="px-3.5 py-2 text-xs font-semibold bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded-lg cursor-pointer"
                 >
@@ -1502,7 +1706,9 @@ export default function App() {
                   onClick={() => {
                     setValidatorJsonText(JSON.stringify(BROKEN_FHIR_SAMPLE, null, 2));
                     setValidatorParseError(null);
-                    setValidatorReport(validateFhirPayload(BROKEN_FHIR_SAMPLE));
+                    setValidatorReport(
+                      validateFhirPayload(BROKEN_FHIR_SAMPLE, { requireProfileMeta })
+                    );
                   }}
                   className="px-3.5 py-2 text-xs font-semibold bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded-lg cursor-pointer"
                 >
@@ -1510,7 +1716,7 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={handleRunValidator}
+                  onClick={() => runValidator()}
                   className="px-4 py-2 text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg cursor-pointer"
                 >
                   Validate FHIR JSON
@@ -1535,7 +1741,7 @@ export default function App() {
 
               <section className="lg:col-span-6 bg-white border border-slate-200 rounded-xl overflow-hidden">
                 <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
-                  <h2 className="text-sm font-bold text-slate-900">Audit Report</h2>
+                  <h2 className="text-sm font-bold text-slate-900">Two-Tier Audit Report</h2>
                   {validatorReport && (
                     <div className="flex items-center gap-3 text-xs font-mono tabular-nums">
                       <span className="text-emerald-700 font-bold">PASS: {validatorReport.summary.pass}</span>
@@ -1554,22 +1760,31 @@ export default function App() {
                   {validatorReport && (
                     <>
                       <div
-                        className={`p-3 rounded-lg border text-xs font-semibold flex items-center gap-2 ${
+                        className={`p-3 rounded-lg border text-xs font-semibold flex items-center justify-between gap-2 ${
                           validatorReport.valid
                             ? "bg-emerald-50 border-emerald-200 text-emerald-900"
                             : "bg-red-50 border-red-200 text-red-900"
                         }`}
                       >
-                        {validatorReport.valid ? (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-700" />
-                        ) : (
-                          <AlertCircle className="w-4 h-4 text-red-700" />
-                        )}
-                        <span>
-                          {validatorReport.valid
-                            ? `VALID · ${validatorReport.resource_type} satisfies all required Nigeria Core checks`
-                            : `INVALID · ${validatorReport.summary.fail} required check(s) failed`}
+                        <span className="flex items-center gap-2">
+                          {validatorReport.valid ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                          ) : (
+                            <AlertCircle className="w-4 h-4 text-red-700 shrink-0" />
+                          )}
+                          <span>
+                            {validatorReport.valid
+                              ? `VALID · ${validatorReport.resource_type} passes Base HL7 FHIR R4 checks`
+                              : `INVALID · ${validatorReport.summary.fail} check(s) failed`}
+                          </span>
                         </span>
+                        <span className="font-mono text-[11px] opacity-80">
+                          Base R4: {validatorReport.base_fhir_r4_valid ? "PASS" : "FAIL"}
+                        </span>
+                      </div>
+
+                      <div className="text-[11px] text-slate-500 font-mono">
+                        Reference target: {validatorReport.reference_target}
                       </div>
 
                       <div className="space-y-2">
@@ -1585,15 +1800,17 @@ export default function App() {
                               <div className="flex items-center justify-between gap-2">
                                 <span className="font-bold flex items-center gap-1.5">
                                   {c.status === "pass" ? (
-                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
                                   ) : c.status === "warn" ? (
-                                    <AlertTriangle className="w-3.5 h-3.5 text-amber-700" />
+                                    <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
                                   ) : (
-                                    <AlertCircle className="w-3.5 h-3.5 text-red-700" />
+                                    <AlertCircle className="w-3.5 h-3.5 text-red-700 shrink-0" />
                                   )}
                                   {c.title}
                                 </span>
-                                <span className="font-mono text-[11px] opacity-75">{c.rule_id}</span>
+                                <span className="font-mono text-[11px] opacity-75">
+                                  {c.tier === "base_fhir_r4" ? "Base FHIR R4" : "Reference Advisory"} · {c.rule_id}
+                                </span>
                               </div>
                               <div className="mt-1 font-mono text-[11px] opacity-85">{c.path}</div>
                               <div className="mt-0.5 text-xs">{c.message}</div>
@@ -1616,7 +1833,7 @@ export default function App() {
               <div className="px-6 py-4 border-b border-slate-200">
                 <h1 className="text-lg font-bold text-slate-900">REST API Endpoints (FastAPI + Docker)</h1>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Deterministic microservice endpoints with zero external AI or paid API dependencies
+                  100% deterministic microservice endpoints with zero external AI or paid API dependencies
                 </p>
               </div>
               <div className="overflow-x-auto">
@@ -1646,7 +1863,7 @@ export default function App() {
                 <div>
                   <h2 className="text-base font-bold text-slate-900">nigeria-fhir-bridge Open-Source Repository</h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Python 3.11+ FastAPI backend, pytest suite, Docker Compose, and standalone static workbench
+                    Python 3.11+ FastAPI backend, strict normalizers, pytest suites, Docker Compose, and static workbench
                   </p>
                 </div>
                 {selectedRepoFile && (

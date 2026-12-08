@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Nigeria FHIR Bridge — Developer Workbench & HL7 FHIR R4 Translator</title>
+  <title>Nigeria FHIR Bridge — HL7 FHIR R4 Translator & Workbench</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&family=Public+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -136,6 +136,8 @@
     .check-item.pass { background: var(--accent-tint); border-color: var(--accent-border); color: #065f46; }
     .check-item.warn { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-text); }
     .check-item.fail { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-text); }
+    .notice-box { padding: 10px 12px; border-radius: 6px; border: 1px solid var(--warn-border); background: var(--warn-bg); color: var(--warn-text); font-size: 12px; margin-top: 12px; }
+    .error-box { padding: 12px 14px; border-radius: 6px; border: 1px solid var(--danger-border); background: var(--danger-bg); color: var(--danger-text); font-size: 12px; margin-bottom: 12px; }
     .json-viewer { background: var(--code-bg); color: var(--code-text); border-radius: 8px; padding: 16px; font-size: 12px; line-height: 1.55; overflow: auto; max-height: 520px; margin: 0; white-space: pre; }
     .action-bar { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; align-items: center; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -156,15 +158,15 @@
   </header>
 
   <main class="container">
-    <!-- TAB 1: TRANSLATOR & CODE SNIPPETS -->
+    <!-- TAB 1: TRANSLATOR -->
     <section id="view-translator">
       <div class="intro-row">
         <div>
           <h1>Legacy EMR to HL7 FHIR R4 Translator</h1>
           <div class="meta-line">
-            <span>NDHI Aligned</span><span>·</span>
-            <span>Patient, Encounter, Condition, Vitals, Labs, Immunization, MedicationRequest</span><span>·</span>
-            <span id="serverTargetText">Target: https://hapi.fhir.org/baseR4</span>
+            <span>Base HL7 FHIR R4</span><span>·</span>
+            <span>Reference Target: digitalhealth-gov-ng/Nigeria-Core</span><span>·</span>
+            <span id="serverTargetText">Sandbox Target: https://hapi.fhir.org/baseR4</span>
           </div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -179,7 +181,7 @@
           <div class="panel-header">
             <div>
               <h2 class="panel-title">01. Legacy Clinical Record Input</h2>
-              <div class="panel-subtitle">Demographics, encounter, vitals, labs, immunizations & medications</div>
+              <div class="panel-subtitle">Slash dates follow Nigerian day-first order (DD/MM/YYYY) · Phone & NIN optional</div>
             </div>
             <button type="button" class="btn" id="btnTranslateNow">Translate Now</button>
           </div>
@@ -195,8 +197,8 @@
               <label class="field">Surname<input type="text" name="surname" required /></label>
               <label class="field">Other Names<input type="text" name="other_names" required /></label>
               <label class="field">Gender<input type="text" name="gender" required /></label>
-              <label class="field">Date of Birth<input type="text" name="date_of_birth" required /></label>
-              <label class="field col-span-2">Nigerian Phone<input type="text" name="phone_number" required /></label>
+              <label class="field">Date of Birth (DD/MM/YYYY)<input type="text" name="date_of_birth" required /></label>
+              <label class="field col-span-2">Nigerian Phone (Optional)<input type="text" name="phone_number" placeholder="0803 123 4567 (or leave blank if unavailable)" /></label>
             </div>
             <div class="section-divider">Residential Address</div>
             <div class="form-grid">
@@ -239,8 +241,8 @@
         <section class="panel">
           <div class="panel-header">
             <div>
-              <h2 class="panel-title">02. Validated FHIR R4 Bundle & Client Snippets</h2>
-              <div class="panel-subtitle">Real-time Nigeria Core output + copy-ready cURL / Python / Node snippets</div>
+              <h2 class="panel-title">02. Validated HL7 FHIR R4 Output & Snippets</h2>
+              <div class="panel-subtitle">Standard Base FHIR R4 (Meta.profile omitted unless configured)</div>
             </div>
             <div class="segmented">
               <button type="button" class="active" data-out="bundle">Bundle</button>
@@ -255,7 +257,10 @@
             <div class="action-bar">
               <button type="button" class="btn" id="btnCopyOutput">Copy Output</button>
               <button type="button" class="btn" id="btnDownloadBundle">Download Bundle (.json)</button>
-              <button type="button" class="btn btn-primary" id="btnPushSandbox">Test Push to HAPI FHIR</button>
+              <button type="button" class="btn btn-primary" id="btnPushSandbox">Test Push to Sandbox</button>
+            </div>
+            <div class="notice-box" id="sandboxNotice">
+              <strong>Sandbox Privacy Notice:</strong> External test pushes send data to the configured FHIR server (default: public HAPI FHIR R4 sandbox). Use synthetic Nigerian placeholder records only—never submit real patient data to a public sandbox.
             </div>
             <div id="syncStatus" style="margin-top:12px;font-size:12px;"></div>
           </div>
@@ -268,7 +273,7 @@
       <div class="intro-row">
         <div>
           <h1>Batch CSV Converter & Custom EMR Column Mapper</h1>
-          <div class="meta-line"><span>Map arbitrary hospital CSV headers to canonical FHIR bridge fields</span></div>
+          <div class="meta-line"><span>Upfront column_mapping validation (max 500 rows) + isolated per-row diagnostics</span></div>
         </div>
         <button type="button" class="btn btn-primary" id="btnRunBatch">Convert Batch CSV</button>
       </div>
@@ -286,17 +291,17 @@
             <h2 class="panel-title">Batch Translation Results</h2>
             <button type="button" class="btn" id="btnDownloadBatch" disabled>Download Valid Bundles (.json)</button>
           </div>
-          <div class="panel-body" id="batchResults">Run conversion to inspect row-level validation and generated FHIR Bundles.</div>
+          <div class="panel-body" id="batchResults">Run conversion to inspect row-level status, errors, warnings, and generated FHIR Bundles.</div>
         </div>
       </div>
     </section>
 
-    <!-- TAB 3: NIGERIA CORE FHIR VALIDATOR -->
+    <!-- TAB 3: TWO-TIER FHIR VALIDATOR -->
     <section id="view-validator" class="hidden">
       <div class="intro-row">
         <div>
-          <h1>Nigeria Core FHIR R4 Schema Validator</h1>
-          <div class="meta-line"><span>Runs fhir.resources R4B schema + Nigeria Core profile, OID, E.164, LOINC, and urn:uuid reference checks</span></div>
+          <h1>HL7 FHIR R4 & Nigeria-Core Reference Validator</h1>
+          <div class="meta-line"><span>Separates Base FHIR R4 structural validation from optional digitalhealth-gov-ng/Nigeria-Core advisories</span></div>
         </div>
         <div style="display:flex;gap:8px;">
           <button type="button" class="btn" id="btnUseCurrentBundle">Load Current Bundle</button>
@@ -312,7 +317,7 @@
         </div>
         <div class="panel">
           <div class="panel-header"><h2 class="panel-title">Validation Audit Report</h2></div>
-          <div class="panel-body" id="validatorOutput">Click "Load Current Bundle" and "Validate FHIR JSON" to inspect rule-by-rule compliance.</div>
+          <div class="panel-body" id="validatorOutput">Click "Load Current Bundle" and "Validate FHIR JSON" to inspect Base R4 checks and reference advisories.</div>
         </div>
       </div>
     </section>
@@ -395,6 +400,7 @@
       };
       ["systolic_bp", "diastolic_bp", "temperature_c", "weight_kg", "muac_cm"].forEach((k) => delete obj[k]);
       if (!obj.nin) obj.nin = null;
+      if (!obj.phone_number) obj.phone_number = null;
       if (!obj.icd10_code) obj.icd10_code = null;
       if (Object.values(vitals).some((x) => x !== null)) obj.vitals = vitals;
       try {
@@ -444,9 +450,10 @@
         if (!res.ok) throw new Error(JSON.stringify(data.detail || data));
         latestBundle = data;
         const types = (data.entry || []).map((e) => e.resource?.resourceType).join(", ");
+        const phoneVal = data.entry?.[0]?.resource?.telecom?.[0]?.value || "Omitted";
         checksGrid.innerHTML = `
-          <div class="check-item pass"><strong>PASS · FHIR R4 Transaction Bundle</strong><br><span class="font-mono">${(data.entry || []).length} resources: ${types}</span></div>
-          <div class="check-item pass"><strong>PASS · Patient Normalization</strong><br><span class="font-mono">${data.entry?.[0]?.resource?.telecom?.[0]?.value || ""} · DOB ${data.entry?.[0]?.resource?.birthDate || ""}</span></div>
+          <div class="check-item pass"><strong>PASS · Base FHIR R4 Bundle</strong><br><span class="font-mono">${(data.entry || []).length} resources: ${types}</span></div>
+          <div class="check-item pass"><strong>PASS · Normalized Patient</strong><br><span class="font-mono">Phone: ${phoneVal} · DOB ${data.entry?.[0]?.resource?.birthDate || ""}</span></div>
         `;
         renderOutput();
       } catch (err) {
@@ -476,7 +483,7 @@
     });
     document.getElementById("btnPushSandbox").addEventListener("click", async () => {
       const el = document.getElementById("syncStatus");
-      el.textContent = "Submitting transaction Bundle to HAPI FHIR...";
+      el.textContent = "Submitting transaction Bundle to FHIR server...";
       try {
         const res = await fetch("/api/v1/sync/bundle", {
           method: "POST",
@@ -485,17 +492,17 @@
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail?.error || JSON.stringify(data.detail));
-        el.innerHTML = `<strong style="color:#047857;">Synced HTTP ${data.status_code}</strong> · ${data.fhir_server}`;
+        el.innerHTML = `<strong style="color:#047857;">Synced HTTP ${data.status_code}</strong> · ${data.fhir_server} (${data.environment_mode})`;
       } catch (err) {
         el.innerHTML = `<strong style="color:#b91c1c;">Sync Failed</strong> · ${err.message}`;
       }
     });
 
-    // Batch defaults
     document.getElementById("csvInput").value = [
       "HFR_Code,Folder_No,NIN_No,Last_Name,First_Names,Sex,DOB_DMY,GSM,Street,LGA_Name,State_Name,Visit_Date,Care_Setting,Diagnosis,ICD10,Temp_C,MUAC_cm",
       "NG-LA-HFR-00412,LGH/2026/08419,28491038471,Adebayo,Chinedu Oluwaseun,M,14/08/1988,0803 123 4567,14 Bode Thomas St,Surulere,Lagos,2026-10-14,outpatient,Plasmodium falciparum malaria,B50.9,38.6,",
-      "NG-KN-HFR-00108,AKTH/PED/2026/0314,,Ibrahim,Zainab Sadiq,F,18/03/2025,07085550192,22 Zoo Road,Tarauni,Kano,2026-10-15,outpatient,Routine immunization check,Z23,36.8,13.2"
+      "NG-KN-HFR-00108,AKTH/PED/2026/0314,,Ibrahim,Zainab Sadiq,F,18/03/2025,01123456789,22 Zoo Road,Tarauni,Kano,2026-10-15,outpatient,Routine immunization check,Z23,36.8,13.2",
+      "NG-FC-HFR-00019,NHA/2026/09912,12345,Okafor,Emeka John,M,31/02/2024,0803111,10 Garki Road,Abuja Municipal,FCT Abuja,2026-10-15,emergency,Acute chest pain,R07.9,37.2,"
     ].join("\n");
     document.getElementById("mappingInput").value = JSON.stringify({
       HFR_Code: "facility_code", Folder_No: "hospital_patient_id", NIN_No: "nin",
@@ -506,20 +513,32 @@
     }, null, 2);
 
     document.getElementById("btnRunBatch").addEventListener("click", async () => {
-      const mapping = JSON.parse(document.getElementById("mappingInput").value || "{}");
-      const res = await fetch("/api/v1/translate/csv", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ csv_text: document.getElementById("csvInput").value, column_mapping: mapping })
-      });
-      const data = await res.json();
-      latestBatchBundles = (data.results || []).filter((r) => r.ok).map((r) => r.bundle);
-      document.getElementById("btnDownloadBatch").disabled = latestBatchBundles.length === 0;
-      document.getElementById("batchResults").innerHTML = `
-        <p style="margin-top:0;font-size:13px;"><strong>Total:</strong> ${data.total} · <strong style="color:#047857;">Valid:</strong> ${data.valid_count} · <strong style="color:#b91c1c;">Errors:</strong> ${data.error_count}</p>
-        <table><thead><tr><th>Row</th><th>Folder ID</th><th>Status</th><th>Resources</th></tr></thead><tbody>
-        ${(data.results || []).map((r) => `<tr><td>${r.row_index}</td><td class="font-mono">${r.hospital_patient_id}</td><td>${r.ok ? "PASS" : r.errors.join("; ")}</td><td class="font-mono">${r.resource_count}</td></tr>`).join("")}
-        </tbody></table>`;
+      const container = document.getElementById("batchResults");
+      try {
+        const mapping = JSON.parse(document.getElementById("mappingInput").value || "{}");
+        const res = await fetch("/api/v1/translate/csv", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ csv_text: document.getElementById("csvInput").value, column_mapping: mapping })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          const detail = data.detail || {};
+          container.innerHTML = `<div class="error-box"><strong>Batch Rejected (${res.status} · ${detail.error || "error"}):</strong> ${detail.message || JSON.stringify(detail)}</div>`;
+          latestBatchBundles = [];
+          document.getElementById("btnDownloadBatch").disabled = true;
+          return;
+        }
+        latestBatchBundles = (data.results || []).filter((r) => r.status === "ok").map((r) => r.bundle);
+        document.getElementById("btnDownloadBatch").disabled = latestBatchBundles.length === 0;
+        container.innerHTML = `
+          <p style="margin-top:0;font-size:13px;"><strong>Total:</strong> ${data.total} · <strong style="color:#047857;">Succeeded:</strong> ${data.succeeded} · <strong style="color:#b91c1c;">Failed:</strong> ${data.failed} · <strong style="color:#b45309;">Warnings:</strong> ${data.warnings_count}</p>
+          <table><thead><tr><th>Row</th><th>Folder ID</th><th>Status / Diagnostics</th><th>Resources</th></tr></thead><tbody>
+          ${(data.results || []).map((r) => `<tr><td>${r.row_index}</td><td class="font-mono">${r.hospital_patient_id}</td><td>${r.status === "ok" ? (r.warnings?.length ? `OK (Warn: ${r.warnings.join("; ")})` : "OK") : `ERROR (${r.field || "record"}): ${r.message}`}</td><td class="font-mono">${r.resource_count}</td></tr>`).join("")}
+          </tbody></table>`;
+      } catch (err) {
+        container.innerHTML = `<div class="error-box">${err.message}</div>`;
+      }
     });
     document.getElementById("btnDownloadBatch").addEventListener("click", () => {
       const blob = new Blob([JSON.stringify(latestBatchBundles, null, 2)], { type: "application/json" });
@@ -541,11 +560,20 @@
       });
       const report = await res.json();
       document.getElementById("validatorOutput").innerHTML = `
-        <p style="margin-top:0;font-size:13px;"><strong>Overall:</strong> ${report.valid ? "VALID" : "INVALID"} · Pass: ${report.summary?.pass} · Warn: ${report.summary?.warn} · Fail: ${report.summary?.fail}</p>
+        <p style="margin-top:0;font-size:13px;"><strong>Base FHIR R4:</strong> ${report.base_fhir_r4_valid ? "VALID" : "INVALID"} · Pass: ${report.summary?.pass} · Warn: ${report.summary?.warn} · Fail: ${report.summary?.fail}</p>
         <div class="checks-grid" style="grid-template-columns:1fr;">
-          ${(report.checks || []).map((c) => `<div class="check-item ${c.status}"><strong>${c.status.toUpperCase()} · ${c.rule_id}</strong> — ${c.title}<br><span class="font-mono">${c.path}: ${c.message}</span></div>`).join("")}
+          ${(report.checks || []).map((c) => `<div class="check-item ${c.status}"><strong>${c.status.toUpperCase()} · [${c.tier}] ${c.rule_id}</strong> — ${c.title}<br><span class="font-mono">${c.path}: ${c.message}</span></div>`).join("")}
         </div>`;
     });
+
+    fetch("/health")
+      .then((r) => r.json())
+      .then((h) => {
+        if (h.fhir_base_url) {
+          document.getElementById("serverTargetText").textContent = `${h.environment_mode === "sandbox" ? "Sandbox" : "Target"}: ${h.fhir_base_url}`;
+        }
+      })
+      .catch(() => {});
 
     applyPreset("lagos");
   </script>

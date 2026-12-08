@@ -1,10 +1,10 @@
-"""Deterministic HL7 FHIR R4 resource and Bundle mappers aligned with Nigeria Core profiles."""
+"""Deterministic HL7 FHIR R4 resource and Bundle mappers aligned with Nigerian healthcare conventions."""
 
 from __future__ import annotations
 
 import json
 import uuid
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from fhir.resources.R4B.address import Address
 from fhir.resources.R4B.bundle import Bundle, BundleEntry, BundleEntryRequest
@@ -53,13 +53,6 @@ _INTERPRETATION_MAP = {
     "neg": ("NEG", "Negative"),
 }
 
-_NG_CORE_PATIENT_PROFILE = "https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-patient"
-_NG_CORE_ENCOUNTER_PROFILE = "https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-encounter"
-_NG_CORE_CONDITION_PROFILE = "https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-condition"
-_NG_CORE_OBSERVATION_PROFILE = "https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-observation"
-_NG_CORE_IMMUNIZATION_PROFILE = "https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-immunization"
-_NG_CORE_MEDICATION_PROFILE = "https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-medicationrequest"
-
 
 def _to_fhir_dict(resource: Any) -> Dict[str, Any]:
     """Serialize a fhir.resources model into a clean JSON-compatible dictionary."""
@@ -73,9 +66,22 @@ def _deterministic_uuid(namespace_key: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"https://nigeria-fhir-bridge.org/{namespace_key}"))
 
 
+def _optional_meta(
+    profile_uri: Optional[str],
+    cfg: Settings,
+    include_profile_meta: Optional[bool] = None,
+) -> Optional[Meta]:
+    """Attach Meta.profile only when explicitly enabled AND a verified profile URI is configured."""
+    enabled = cfg.include_profile_meta if include_profile_meta is None else include_profile_meta
+    if enabled and profile_uri and profile_uri.strip():
+        return Meta(profile=[profile_uri.strip()])
+    return None
+
+
 def build_patient_resource(
     record: LegacyPatientRecord,
     settings: Settings | None = None,
+    include_profile_meta: Optional[bool] = None,
 ) -> Patient:
     """Build and schema-validate an HL7 FHIR R4/R4B Patient resource."""
     cfg = settings or get_settings()
@@ -125,8 +131,18 @@ def build_patient_resource(
     full_name = f"{record.other_names} {record.surname}".strip()
     formatted_address = f"{record.address_line}, {record.lga} LGA, {record.state}, Nigeria"
 
+    telecom: Optional[List[ContactPoint]] = None
+    if record.phone_number:
+        telecom = [
+            ContactPoint(
+                system="phone",
+                value=record.phone_number,
+                use="mobile",
+            )
+        ]
+
     return Patient(
-        meta=Meta(profile=[_NG_CORE_PATIENT_PROFILE]),
+        meta=_optional_meta(cfg.ng_core_patient_profile, cfg, include_profile_meta),
         identifier=identifiers,
         active=True,
         name=[
@@ -137,13 +153,7 @@ def build_patient_resource(
                 given=given_names,
             )
         ],
-        telecom=[
-            ContactPoint(
-                system="phone",
-                value=record.phone_number,
-                use="mobile",
-            )
-        ],
+        telecom=telecom,
         gender=record.gender,
         birthDate=record.date_of_birth,
         address=[
@@ -170,9 +180,14 @@ def build_patient_resource(
 def map_patient_to_fhir(
     record: LegacyPatientRecord,
     settings: Settings | None = None,
+    include_profile_meta: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Deterministically translate a legacy patient record into validated FHIR R4 Patient JSON."""
-    patient = build_patient_resource(record, settings=settings)
+    patient = build_patient_resource(
+        record,
+        settings=settings,
+        include_profile_meta=include_profile_meta,
+    )
     return _to_fhir_dict(patient)
 
 
@@ -196,6 +211,7 @@ def _build_vital_observations(
     encounter_ref: str,
     encounter_uuid: str,
     full_name: str,
+    obs_meta: Optional[Meta],
 ) -> List[BundleEntry]:
     if not record.vitals:
         return []
@@ -247,7 +263,7 @@ def _build_vital_observations(
             )
 
         bp_obs = Observation(
-            meta=Meta(profile=[_NG_CORE_OBSERVATION_PROFILE]),
+            meta=obs_meta,
             status="final",
             category=_vital_sign_category(),
             code=CodeableConcept(
@@ -275,50 +291,20 @@ def _build_vital_observations(
         )
 
     scalar_vitals = [
-        (
-            "temp",
-            v.temperature_c,
-            "8310-5",
-            "Body temperature",
-            "Body Temperature",
-            "Cel",
-            "Cel",
-        ),
-        (
-            "weight",
-            v.weight_kg,
-            "29463-7",
-            "Body weight",
-            "Body Weight",
-            "kg",
-            "kg",
-        ),
-        (
-            "muac",
-            v.muac_cm,
-            "56072-2",
-            "Circumference Mid upper arm - right",
-            "Mid-Upper Arm Circumference (MUAC)",
-            "cm",
-            "cm",
-        ),
+        ("temp", v.temperature_c, "8310-5", "Body temperature", "Body Temperature", "Cel", "Cel"),
+        ("weight", v.weight_kg, "29463-7", "Body weight", "Body Weight", "kg", "kg"),
+        ("muac", v.muac_cm, "56072-2", "Circumference Mid upper arm - right", "Mid-Upper Arm Circumference (MUAC)", "cm", "cm"),
     ]
 
     for key, val, loinc, loinc_display, text, unit_label, ucum in scalar_vitals:
         if val is None:
             continue
         obs = Observation(
-            meta=Meta(profile=[_NG_CORE_OBSERVATION_PROFILE]),
+            meta=obs_meta,
             status="final",
             category=_vital_sign_category(),
             code=CodeableConcept(
-                coding=[
-                    Coding(
-                        system="http://loinc.org",
-                        code=loinc,
-                        display=loinc_display,
-                    )
-                ],
+                coding=[Coding(system="http://loinc.org", code=loinc, display=loinc_display)],
                 text=text,
             ),
             subject=Reference(reference=patient_ref, display=full_name),
@@ -349,6 +335,7 @@ def _build_lab_entries(
     encounter_ref: str,
     encounter_uuid: str,
     full_name: str,
+    obs_meta: Optional[Meta],
 ) -> List[BundleEntry]:
     if not record.lab_results:
         return []
@@ -385,7 +372,7 @@ def _build_lab_entries(
             ]
 
         obs_kwargs: Dict[str, Any] = {
-            "meta": Meta(profile=[_NG_CORE_OBSERVATION_PROFILE]),
+            "meta": obs_meta,
             "status": "final",
             "category": [
                 CodeableConcept(
@@ -411,7 +398,7 @@ def _build_lab_entries(
                 value=numeric_val,
                 unit=lab.unit or "1",
                 system="http://unitsofmeasure.org" if lab.unit else None,
-                code=lab.unit,
+                code=lab.unit or None,
             )
         except ValueError:
             obs_kwargs["valueString"] = lab.value
@@ -465,6 +452,7 @@ def _build_immunization_entries(
     encounter_ref: str,
     encounter_uuid: str,
     full_name: str,
+    imm_meta: Optional[Meta],
 ) -> List[BundleEntry]:
     entries: List[BundleEntry] = []
     for idx, imm in enumerate(record.immunizations):
@@ -478,7 +466,7 @@ def _build_immunization_entries(
                 )
             )
         immunization = Immunization(
-            meta=Meta(profile=[_NG_CORE_IMMUNIZATION_PROFILE]),
+            meta=imm_meta,
             status="completed",
             vaccineCode=CodeableConcept(
                 coding=codings if codings else None,
@@ -511,6 +499,7 @@ def _build_medication_entries(
     encounter_ref: str,
     encounter_uuid: str,
     full_name: str,
+    med_meta: Optional[Meta],
 ) -> List[BundleEntry]:
     entries: List[BundleEntry] = []
     for idx, med in enumerate(record.medications):
@@ -532,7 +521,7 @@ def _build_medication_entries(
             else None
         )
         med_req = MedicationRequest(
-            meta=Meta(profile=[_NG_CORE_MEDICATION_PROFILE]),
+            meta=med_meta,
             status="active",
             intent="order",
             medicationCodeableConcept=CodeableConcept(text=med.medication_name),
@@ -556,10 +545,15 @@ def _build_medication_entries(
 def map_encounter_bundle(
     record: LegacyEncounterRecord,
     settings: Settings | None = None,
+    include_profile_meta: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Translate patient, encounter, diagnosis, vitals, labs, immunizations, and meds into a FHIR R4 Bundle."""
     cfg = settings or get_settings()
-    patient = build_patient_resource(record, settings=cfg)
+    patient = build_patient_resource(
+        record,
+        settings=cfg,
+        include_profile_meta=include_profile_meta,
+    )
 
     patient_uuid = _deterministic_uuid(f"patient:{record.facility_code}:{record.hospital_patient_id}")
     encounter_uuid = _deterministic_uuid(
@@ -576,7 +570,7 @@ def map_encounter_bundle(
     act_code, act_display, visit_label = _VISIT_TYPE_TO_ACT_CODE[record.visit_type]
 
     encounter = Encounter(
-        meta=Meta(profile=[_NG_CORE_ENCOUNTER_PROFILE]),
+        meta=_optional_meta(cfg.ng_core_encounter_profile, cfg, include_profile_meta),
         status="finished",
         class_fhir=Coding(
             system="http://terminology.hl7.org/CodeSystem/v3-ActCode",
@@ -617,7 +611,7 @@ def map_encounter_bundle(
         )
 
     condition = Condition(
-        meta=Meta(profile=[_NG_CORE_CONDITION_PROFILE]),
+        meta=_optional_meta(cfg.ng_core_condition_profile, cfg, include_profile_meta),
         clinicalStatus=CodeableConcept(
             coding=[
                 Coding(
@@ -686,17 +680,21 @@ def map_encounter_bundle(
         ),
     ]
 
+    obs_meta = _optional_meta(cfg.ng_core_observation_profile, cfg, include_profile_meta)
+    imm_meta = _optional_meta(cfg.ng_core_immunization_profile, cfg, include_profile_meta)
+    med_meta = _optional_meta(cfg.ng_core_medication_profile, cfg, include_profile_meta)
+
     entries.extend(
-        _build_vital_observations(record, patient_ref, encounter_ref, encounter_uuid, full_name)
+        _build_vital_observations(record, patient_ref, encounter_ref, encounter_uuid, full_name, obs_meta)
     )
     entries.extend(
-        _build_lab_entries(record, patient_ref, encounter_ref, encounter_uuid, full_name)
+        _build_lab_entries(record, patient_ref, encounter_ref, encounter_uuid, full_name, obs_meta)
     )
     entries.extend(
-        _build_immunization_entries(record, patient_ref, encounter_ref, encounter_uuid, full_name)
+        _build_immunization_entries(record, patient_ref, encounter_ref, encounter_uuid, full_name, imm_meta)
     )
     entries.extend(
-        _build_medication_entries(record, patient_ref, encounter_ref, encounter_uuid, full_name)
+        _build_medication_entries(record, patient_ref, encounter_ref, encounter_uuid, full_name, med_meta)
     )
 
     bundle = Bundle(type="transaction", entry=entries)

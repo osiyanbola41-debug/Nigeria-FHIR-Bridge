@@ -1,13 +1,21 @@
-"""Pydantic input models and deterministic Nigerian data normalizers."""
+"""Pydantic input models and upfront batch column_mapping validation."""
 
 from __future__ import annotations
 
-import re
-from datetime import date, datetime
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator
+
+from app.normalizers import (
+    normalize_gender,
+    normalize_icd10,
+    normalize_loinc,
+    normalize_nigerian_phone_with_diagnostics,
+    normalize_nin,
+    parse_encounter_datetime,
+    parse_legacy_date,
+)
 
 
 class VisitType(str, Enum):
@@ -18,110 +26,102 @@ class VisitType(str, Enum):
     INPATIENT = "inpatient"
 
 
-_GENDER_MAP = {
-    "m": "male",
-    "male": "male",
-    "f": "female",
-    "female": "female",
-    "o": "other",
-    "other": "other",
-    "u": "unknown",
-    "unk": "unknown",
-    "unknown": "unknown",
+ALLOWED_TARGET_FIELDS = {
+    "facility_code",
+    "hospital_patient_id",
+    "nin",
+    "surname",
+    "other_names",
+    "gender",
+    "date_of_birth",
+    "phone_number",
+    "address_line",
+    "lga",
+    "state",
+    "encounter_date",
+    "visit_type",
+    "diagnosis_text",
+    "icd10_code",
+    "vitals.systolic_bp",
+    "vitals.diastolic_bp",
+    "vitals.temperature_c",
+    "vitals.weight_kg",
+    "vitals.muac_cm",
 }
 
-_PHONE_DIGIT_RE = re.compile(r"[^\d+]")
-_NIN_RE = re.compile(r"^\d{11}$")
-_ICD10_RE = re.compile(r"^[A-TV-Z][0-9][0-9AB](?:\.[0-9A-TV-Z]{1,4})?$")
-_LOINC_RE = re.compile(r"^\d{1,7}-\d$")
+REQUIRED_MAPPED_FIELDS = {
+    "facility_code",
+    "hospital_patient_id",
+    "surname",
+    "other_names",
+    "gender",
+    "date_of_birth",
+    "address_line",
+    "lga",
+    "state",
+    "encounter_date",
+    "visit_type",
+    "diagnosis_text",
+}
 
 
-def normalize_nigerian_phone(raw_phone: str) -> str:
-    """Normalize Nigerian local/national phone numbers to strict E.164 (+234...)."""
-    cleaned = _PHONE_DIGIT_RE.sub("", raw_phone.strip())
-    if not cleaned:
-        raise ValueError("Phone number cannot be empty.")
+class InvalidColumnMappingError(Exception):
+    """Raised when batch column_mapping contains unknown targets or omits required fields."""
 
-    if cleaned.startswith("+234"):
-        digits = cleaned[4:]
-    elif cleaned.startswith("234") and len(cleaned) >= 13:
-        digits = cleaned[3:]
-    elif cleaned.startswith("0") and len(cleaned) == 11:
-        digits = cleaned[1:]
-    else:
-        raise ValueError(
-            "Invalid Nigerian phone number. Expected 11-digit local format "
-            "(080/081/070/090/091) or +234 E.164 format."
+    def __init__(
+        self,
+        message: str,
+        unknown_target_fields: List[str],
+        missing_required_mappings: List[str],
+    ):
+        super().__init__(message)
+        self.message = message
+        self.unknown_target_fields = unknown_target_fields
+        self.missing_required_mappings = missing_required_mappings
+
+
+def validate_column_mapping(
+    column_mapping: Dict[str, str],
+    available_headers: Optional[Iterable[str]] = None,
+) -> None:
+    """Validate batch column_mapping upfront before translating individual rows."""
+    if not column_mapping:
+        return
+
+    unknown_targets = sorted(
+        {
+            target
+            for target in column_mapping.values()
+            if target not in ALLOWED_TARGET_FIELDS and target != "__ignore__"
+        }
+    )
+
+    mapped_targets = {
+        target for target in column_mapping.values() if target != "__ignore__"
+    }
+    passthrough_headers = (
+        {
+            h
+            for h in available_headers
+            if h not in column_mapping and h in ALLOWED_TARGET_FIELDS
+        }
+        if available_headers is not None
+        else set()
+    )
+    effective_fields = mapped_targets | passthrough_headers
+    missing_required = sorted(REQUIRED_MAPPED_FIELDS - effective_fields)
+
+    if unknown_targets or missing_required:
+        parts: List[str] = []
+        if unknown_targets:
+            parts.append(f"unknown target fields: {', '.join(unknown_targets)}")
+        if missing_required:
+            parts.append(f"missing required mappings: {', '.join(missing_required)}")
+        raise InvalidColumnMappingError(
+            message=f"Invalid column_mapping ({'; '.join(parts)}).",
+            unknown_target_fields=unknown_targets,
+            missing_required_mappings=missing_required,
         )
-
-    if len(digits) != 10 or not digits.isdigit() or digits[0] not in {"7", "8", "9"}:
-        raise ValueError(
-            "Invalid Nigerian mobile subscriber number after country code (+234). "
-            "Expected 10 digits starting with 7, 8, or 9."
-        )
-
-    return f"+234{digits}"
-
-
-def normalize_gender(raw_gender: str) -> str:
-    """Map legacy clinic gender strings to HL7 FHIR R4 administrative gender."""
-    key = raw_gender.strip().lower()
-    if key not in _GENDER_MAP:
-        raise ValueError(
-            f"Unsupported gender '{raw_gender}'. Expected one of: "
-            "M, F, Male, Female, Other, Unknown."
-        )
-    return _GENDER_MAP[key]
-
-
-def parse_legacy_date(raw_date: str, allow_future: bool = False) -> str:
-    """Parse YYYY-MM-DD or DD/MM/YYYY (or DD-MM-YYYY) into ISO-8601 YYYY-MM-DD."""
-    text = raw_date.strip()
-    if not text:
-        raise ValueError("Date value cannot be empty.")
-
-    parsed: Optional[date] = None
-    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"):
-        try:
-            parsed = datetime.strptime(text, fmt).date()
-            break
-        except ValueError:
-            continue
-
-    if parsed is None:
-        raise ValueError(
-            f"Invalid date '{raw_date}'. Supported formats: YYYY-MM-DD or DD/MM/YYYY."
-        )
-
-    if not allow_future and parsed > date.today():
-        raise ValueError(f"Date '{parsed.isoformat()}' cannot be in the future.")
-
-    return parsed.isoformat()
-
-
-def parse_encounter_datetime(raw_dt: str) -> str:
-    """Parse date or ISO datetime string into FHIR R4 dateTime / date string."""
-    text = raw_dt.strip()
-    if not text:
-        raise ValueError("Encounter date cannot be empty.")
-
-    iso_candidate = text.replace("Z", "+00:00")
-    try:
-        dt = datetime.fromisoformat(iso_candidate)
-        if dt.tzinfo is None:
-            return dt.strftime("%Y-%m-%dT%H:%M:%S+01:00")
-        return dt.isoformat()
-    except ValueError:
-        pass
-
-    for fmt in ("%d/%m/%Y %H:%M", "%d/%m/%Y %H:%M:%S"):
-        try:
-            dt = datetime.strptime(text, fmt)
-            return dt.strftime("%Y-%m-%dT%H:%M:%S+01:00")
-        except ValueError:
-            continue
-
-    return parse_legacy_date(text, allow_future=True)
 
 
 class VitalSignsInput(BaseModel):
@@ -147,27 +147,16 @@ class LabResultInput(BaseModel):
     loinc_code: Optional[str] = Field(default=None, examples=["70569-9"])
     value: str = Field(..., min_length=1, max_length=100, examples=["Positive"])
     unit: Optional[str] = Field(default=None, max_length=40, examples=["mg/dL"])
-    interpretation: Optional[str] = Field(
-        default=None,
-        description="Optional interpretation code or label (Normal, High, Low, Positive, Negative).",
-        examples=["Positive"],
-    )
+    interpretation: Optional[str] = Field(default=None, examples=["Positive"])
 
     @field_validator("loinc_code")
     @classmethod
     def validate_loinc(cls, value: Optional[str]) -> Optional[str]:
-        if value is None:
-            return None
-        cleaned = value.strip()
-        if not cleaned:
-            return None
-        if not _LOINC_RE.match(cleaned):
-            raise ValueError(f"Invalid LOINC code '{value}'. Expected numeric format like '70569-9'.")
-        return cleaned
+        return normalize_loinc(value)
 
 
 class ImmunizationInput(BaseModel):
-    """Legacy immunization/vaccination event aligned with Nigeria EPI schedules."""
+    """Legacy immunization/vaccination event aligned with routine vaccine schedules."""
 
     vaccine_name: str = Field(..., min_length=2, max_length=150, examples=["Pentavalent (DTP-HepB-Hib)"])
     vaccine_code: Optional[str] = Field(default=None, max_length=40, examples=["198"])
@@ -203,15 +192,17 @@ class LegacyPatientRecord(BaseModel):
     other_names: str = Field(..., min_length=1, max_length=150, examples=["Chinedu Oluwaseun"])
     gender: str = Field(..., examples=["M"])
     date_of_birth: str = Field(..., examples=["14/08/1988"])
-    phone_number: str = Field(..., examples=["08031234567"])
+    phone_number: Optional[str] = Field(default=None, examples=["08031234567"])
     address_line: str = Field(..., min_length=2, max_length=250, examples=["14 Bode Thomas Street, Surulere"])
     lga: str = Field(..., min_length=2, max_length=100, examples=["Surulere"])
     state: str = Field(..., min_length=2, max_length=64, examples=["Lagos"])
 
+    _normalization_warnings: List[str] = PrivateAttr(default_factory=list)
+
     @field_validator("facility_code", "hospital_patient_id", "surname", "other_names", "address_line", "lga", "state")
     @classmethod
     def strip_non_empty(cls, value: str) -> str:
-        cleaned = " ".join(value.strip().split())
+        cleaned = " ".join(str(value).strip().split())
         if not cleaned:
             raise ValueError("Field cannot be blank or whitespace only.")
         return cleaned
@@ -219,14 +210,7 @@ class LegacyPatientRecord(BaseModel):
     @field_validator("nin")
     @classmethod
     def validate_nin(cls, value: Optional[str]) -> Optional[str]:
-        if value is None:
-            return None
-        cleaned = re.sub(r"[\s-]", "", value.strip())
-        if not cleaned:
-            return None
-        if not _NIN_RE.match(cleaned):
-            raise ValueError("NIN must be exactly 11 digits when provided.")
-        return cleaned
+        return normalize_nin(value)
 
     @field_validator("gender")
     @classmethod
@@ -240,8 +224,23 @@ class LegacyPatientRecord(BaseModel):
 
     @field_validator("phone_number")
     @classmethod
-    def validate_phone(cls, value: str) -> str:
-        return normalize_nigerian_phone(value)
+    def validate_phone(cls, value: Optional[str]) -> Optional[str]:
+        return normalize_nigerian_phone_with_diagnostics(value).value
+
+    def model_post_init(self, __context: Any) -> None:
+        # Capture non-blocking phone warnings without breaking Pydantic validation
+        if self.phone_number is None:
+            self._normalization_warnings = [
+                "phone_number omitted; Patient.telecom was left empty."
+            ]
+        else:
+            diag = normalize_nigerian_phone_with_diagnostics(self.phone_number)
+            self._normalization_warnings = list(diag.warnings)
+
+    @property
+    def warnings(self) -> List[str]:
+        """Return non-blocking normalization warnings collected for this record."""
+        return list(self._normalization_warnings)
 
 
 class LegacyEncounterRecord(LegacyPatientRecord):
@@ -273,7 +272,7 @@ class LegacyEncounterRecord(LegacyPatientRecord):
     @field_validator("diagnosis_text")
     @classmethod
     def clean_diagnosis(cls, value: str) -> str:
-        cleaned = " ".join(value.strip().split())
+        cleaned = " ".join(str(value).strip().split())
         if not cleaned:
             raise ValueError("diagnosis_text cannot be blank.")
         return cleaned
@@ -281,22 +280,13 @@ class LegacyEncounterRecord(LegacyPatientRecord):
     @field_validator("icd10_code")
     @classmethod
     def validate_icd10(cls, value: Optional[str]) -> Optional[str]:
-        if value is None:
-            return None
-        cleaned = value.strip().upper()
-        if not cleaned:
-            return None
-        if not _ICD10_RE.match(cleaned):
-            raise ValueError(
-                f"Invalid ICD-10 code '{value}'. Expected format such as 'B50.9' or 'I10'."
-            )
-        return cleaned
+        return normalize_icd10(value)
 
 
 class BatchTranslationRequest(BaseModel):
     """Batch legacy export conversion request with optional custom EMR column mapping."""
 
-    records: List[Dict[str, Any]] = Field(..., min_length=1, max_length=500)
+    records: List[Dict[str, Any]] = Field(..., min_length=1)
     column_mapping: Dict[str, str] = Field(
         default_factory=dict,
         description="Optional mapping of legacy export column names to canonical bridge field names.",
@@ -307,13 +297,12 @@ def apply_column_mapping(
     raw_row: Dict[str, Any],
     column_mapping: Dict[str, str],
 ) -> Dict[str, Any]:
-    """Remap legacy column headers into canonical LegacyEncounterRecord structure.
-
-    Supports dotted nested keys such as 'vitals.temperature_c' or 'vitals.muac_cm'.
-    """
+    """Remap legacy column headers into canonical LegacyEncounterRecord structure."""
     mapped: Dict[str, Any] = {}
     for raw_key, raw_val in raw_row.items():
         target_key = column_mapping.get(raw_key, raw_key)
+        if target_key == "__ignore__":
+            continue
         if "." in target_key:
             parent, child = target_key.split(".", 1)
             nested = mapped.setdefault(parent, {})
@@ -322,7 +311,6 @@ def apply_column_mapping(
         else:
             mapped[target_key] = raw_val
 
-    # Clean empty optional nested vitals strings
     vitals = mapped.get("vitals")
     if isinstance(vitals, dict):
         cleaned_vitals = {

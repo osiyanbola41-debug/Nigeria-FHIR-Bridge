@@ -1,6 +1,8 @@
 import {
   translateLegacyRecord,
+  type FieldErrorItem,
   type LegacyEncounterInput,
+  type TranslationOptions,
   type VisitType,
 } from "./fhirMapper.ts";
 
@@ -18,7 +20,7 @@ export const CANONICAL_FIELDS: CanonicalFieldMeta[] = [
   { key: "other_names", label: "Other Names", required: true },
   { key: "gender", label: "Gender", required: true },
   { key: "date_of_birth", label: "Date of Birth", required: true },
-  { key: "phone_number", label: "Mobile Phone", required: true },
+  { key: "phone_number", label: "Mobile Phone (Optional)", required: false },
   { key: "address_line", label: "Street Address", required: true },
   { key: "lga", label: "LGA", required: true },
   { key: "state", label: "State", required: true },
@@ -32,6 +34,81 @@ export const CANONICAL_FIELDS: CanonicalFieldMeta[] = [
   { key: "vitals.weight_kg", label: "Weight (kg)", required: false },
   { key: "vitals.muac_cm", label: "MUAC (cm)", required: false },
 ];
+
+export const ALLOWED_TARGET_FIELDS = new Set(CANONICAL_FIELDS.map((f) => f.key));
+export const REQUIRED_MAPPED_FIELDS = new Set(
+  CANONICAL_FIELDS.filter((f) => f.required).map((f) => f.key)
+);
+
+export interface ColumnMappingValidationResult {
+  valid: boolean;
+  unknown_target_fields: string[];
+  missing_required_mappings: string[];
+  allowed_target_fields: string[];
+  message: string;
+}
+
+export function validateColumnMapping(
+  columnMapping: Record<string, string>,
+  availableHeaders?: string[]
+): ColumnMappingValidationResult {
+  const allowedList = Array.from(ALLOWED_TARGET_FIELDS).sort();
+  if (!columnMapping || Object.keys(columnMapping).length === 0) {
+    return {
+      valid: true,
+      unknown_target_fields: [],
+      missing_required_mappings: [],
+      allowed_target_fields: allowedList,
+      message: "",
+    };
+  }
+
+  const unknownTargets = Array.from(
+    new Set(
+      Object.values(columnMapping).filter(
+        (target) => target !== "__ignore__" && !ALLOWED_TARGET_FIELDS.has(target)
+      )
+    )
+  ).sort();
+
+  const mappedTargets = new Set(
+    Object.values(columnMapping).filter((target) => target !== "__ignore__")
+  );
+  const passthroughHeaders = new Set(
+    (availableHeaders ?? []).filter(
+      (h) => !(h in columnMapping) && ALLOWED_TARGET_FIELDS.has(h)
+    )
+  );
+  const effectiveFields = new Set([...mappedTargets, ...passthroughHeaders]);
+  const missingRequired = Array.from(REQUIRED_MAPPED_FIELDS)
+    .filter((req) => !effectiveFields.has(req))
+    .sort();
+
+  if (unknownTargets.length > 0 || missingRequired.length > 0) {
+    const parts: string[] = [];
+    if (unknownTargets.length > 0) {
+      parts.push(`unknown target fields: ${unknownTargets.join(", ")}`);
+    }
+    if (missingRequired.length > 0) {
+      parts.push(`missing required mappings: ${missingRequired.join(", ")}`);
+    }
+    return {
+      valid: false,
+      unknown_target_fields: unknownTargets,
+      missing_required_mappings: missingRequired,
+      allowed_target_fields: allowedList,
+      message: `Invalid column_mapping (${parts.join("; ")}).`,
+    };
+  }
+
+  return {
+    valid: true,
+    unknown_target_fields: [],
+    missing_required_mappings: [],
+    allowed_target_fields: allowedList,
+    message: "",
+  };
+}
 
 const HEADER_ALIASES: Record<string, string> = {
   hfr_code: "facility_code",
@@ -184,6 +261,10 @@ export function applyColumnMapping(
     mapped.vitals = mergedVitals;
   }
 
+  const rawPhone = mapped.phone_number;
+  const phoneVal =
+    rawPhone == null || String(rawPhone).trim() === "" ? null : String(rawPhone);
+
   return {
     facility_code: String(mapped.facility_code ?? ""),
     hospital_patient_id: String(mapped.hospital_patient_id ?? ""),
@@ -192,7 +273,7 @@ export function applyColumnMapping(
     other_names: String(mapped.other_names ?? ""),
     gender: String(mapped.gender ?? ""),
     date_of_birth: String(mapped.date_of_birth ?? ""),
-    phone_number: String(mapped.phone_number ?? ""),
+    phone_number: phoneVal,
     address_line: String(mapped.address_line ?? ""),
     lga: String(mapped.lga ?? ""),
     state: String(mapped.state ?? ""),
@@ -209,46 +290,77 @@ export function applyColumnMapping(
 
 export interface BatchRowResult {
   row_index: number;
-  ok: boolean;
+  status: "ok" | "error";
   hospital_patient_id: string;
+  field: string | null;
+  message: string;
+  warnings: string[];
+  errors: FieldErrorItem[];
   resource_count: number;
   bundle: Record<string, unknown> | null;
-  errors: string[];
 }
 
 export interface BatchTranslationResponse {
   total: number;
-  valid_count: number;
-  error_count: number;
+  succeeded: number;
+  failed: number;
+  warnings_count: number;
   results: BatchRowResult[];
 }
 
 export function runBatchTranslation(
   rows: Record<string, unknown>[],
-  columnMapping: Record<string, string>
+  columnMapping: Record<string, string>,
+  options: TranslationOptions = {}
 ): BatchTranslationResponse {
+  let warnings_count = 0;
+
   const results: BatchRowResult[] = rows.map((rawRow, idx) => {
     const normalizedInput = applyColumnMapping(rawRow, columnMapping);
-    const outcome = translateLegacyRecord(normalizedInput);
+    const outcome = translateLegacyRecord(normalizedInput, options);
     const entryList = Array.isArray(outcome.bundleResource?.entry)
       ? outcome.bundleResource.entry
       : [];
 
+    if (outcome.ok) {
+      warnings_count += outcome.warnings.length;
+      return {
+        row_index: idx + 1,
+        status: "ok",
+        hospital_patient_id: normalizedInput.hospital_patient_id || `Row ${idx + 1}`,
+        field: null,
+        message: "Translated and validated cleanly.",
+        warnings: outcome.warnings,
+        errors: [],
+        resource_count: entryList.length,
+        bundle: outcome.bundleResource,
+      };
+    }
+
+    const firstErr = outcome.fieldErrors[0] ?? {
+      field: "record",
+      message: outcome.errors[0] ?? "Validation failed.",
+    };
+
     return {
       row_index: idx + 1,
-      ok: outcome.ok,
+      status: "error",
       hospital_patient_id: normalizedInput.hospital_patient_id || `Row ${idx + 1}`,
-      resource_count: outcome.ok ? entryList.length : 0,
-      bundle: outcome.ok ? outcome.bundleResource : null,
-      errors: outcome.errors,
+      field: firstErr.field,
+      message: firstErr.message,
+      warnings: [],
+      errors: outcome.fieldErrors,
+      resource_count: 0,
+      bundle: null,
     };
   });
 
-  const valid_count = results.filter((r) => r.ok).length;
+  const succeeded = results.filter((r) => r.status === "ok").length;
   return {
     total: results.length,
-    valid_count,
-    error_count: results.length - valid_count,
+    succeeded,
+    failed: results.length - succeeded,
+    warnings_count,
     results,
   };
 }

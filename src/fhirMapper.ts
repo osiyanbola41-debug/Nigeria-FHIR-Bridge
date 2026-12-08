@@ -40,7 +40,7 @@ export interface LegacyEncounterInput {
   other_names: string;
   gender: string;
   date_of_birth: string;
-  phone_number: string;
+  phone_number?: string | null;
   address_line: string;
   lga: string;
   state: string;
@@ -61,13 +61,45 @@ export interface ValidationCheckItem {
   detail: string;
 }
 
+export interface FieldErrorItem {
+  field: string;
+  message: string;
+}
+
+export interface TranslationOptions {
+  includeProfileMeta?: boolean;
+  referenceProfiles?: Partial<typeof DEFAULT_REFERENCE_PROFILES>;
+}
+
 export interface TranslationOutcome {
   ok: boolean;
   errors: string[];
+  fieldErrors: FieldErrorItem[];
+  warnings: string[];
   checks: ValidationCheckItem[];
   patientResource: Record<string, unknown> | null;
   bundleResource: Record<string, unknown> | null;
 }
+
+export interface PhoneNormalizationResult {
+  value: string | null;
+  warnings: string[];
+}
+
+export const STANDARD_NG_MOBILE_PREFIXES = new Set(["70", "71", "80", "81", "90", "91"]);
+
+export const DEFAULT_NIN_OID = "urn:oid:2.16.840.1.113883.3.9143.1";
+export const DEFAULT_HFR_URI = "https://hfr.health.gov.ng";
+
+export const DEFAULT_REFERENCE_PROFILES = {
+  patient: "https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-patient",
+  encounter: "https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-encounter",
+  condition: "https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-condition",
+  observation: "https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-observation",
+  immunization: "https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-immunization",
+  medicationrequest:
+    "https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-medicationrequest",
+};
 
 const GENDER_MAP: Record<string, "male" | "female" | "other" | "unknown"> = {
   m: "male",
@@ -103,39 +135,100 @@ const INTERPRETATION_MAP: Record<string, { code: string; display: string }> = {
 const ICD10_REGEX = /^[A-TV-Z][0-9][0-9AB](?:\.[0-9A-TV-Z]{1,4})?$/;
 const LOINC_REGEX = /^\d{1,7}-\d$/;
 
-export const DEFAULT_NIN_OID = "urn:oid:2.16.840.1.113883.3.9143.1";
-export const DEFAULT_HFR_URI = "https://hfr.health.gov.ng";
-
-export function normalizeNigerianPhone(rawPhone: string): string {
-  const cleaned = rawPhone.trim().replace(/[^\d+]/g, "");
-  if (!cleaned) {
-    throw new Error("Phone number cannot be empty.");
+export function normalizeNigerianPhoneWithDiagnostics(
+  rawPhone?: string | null
+): PhoneNormalizationResult {
+  if (rawPhone == null || !String(rawPhone).trim()) {
+    return {
+      value: null,
+      warnings: ["phone_number omitted; Patient.telecom was left empty."],
+    };
   }
 
-  let digits = "";
-  if (cleaned.startsWith("+234")) {
-    digits = cleaned.slice(4);
-  } else if (cleaned.startsWith("234") && cleaned.length >= 13) {
-    digits = cleaned.slice(3);
-  } else if (cleaned.startsWith("0") && cleaned.length === 11) {
-    digits = cleaned.slice(1);
-  } else {
+  const rawText = String(rawPhone).trim();
+  const cleaned = rawText.replace(/[\s\-().]+/g, "");
+  if (!cleaned) {
+    return {
+      value: null,
+      warnings: ["phone_number omitted; Patient.telecom was left empty."],
+    };
+  }
+
+  const plusCount = (cleaned.match(/\+/g) ?? []).length;
+  if (plusCount > 1 || (cleaned.includes("+") && !cleaned.startsWith("+"))) {
+    throw new Error(`Invalid Nigerian phone number '${rawText}': malformed '+' placement.`);
+  }
+
+  const digitsCheck = cleaned.startsWith("+") ? cleaned.slice(1) : cleaned;
+  if (!/^\d+$/.test(digitsCheck)) {
     throw new Error(
-      "Invalid Nigerian phone number. Expected 11-digit local format (080/081/070/090/091) or +234 E.164."
+      `Invalid Nigerian phone number '${rawText}': contains non-numeric characters.`
     );
   }
 
-  if (digits.length !== 10 || !/^\d{10}$/.test(digits) || !["7", "8", "9"].includes(digits[0])) {
-    throw new Error("Nigerian subscriber digits must be 10 digits starting with 7, 8, or 9.");
+  let nationalDigits = "";
+  if (cleaned.startsWith("+")) {
+    if (!cleaned.startsWith("+234")) {
+      throw new Error(
+        `Invalid Nigerian phone number '${rawText}': foreign or unsupported country code (expected +234).`
+      );
+    }
+    nationalDigits = cleaned.slice(4);
+    if (nationalDigits.startsWith("234") && nationalDigits.length > 10) {
+      throw new Error(
+        `Invalid Nigerian phone number '${rawText}': duplicate country code '+234234...'.`
+      );
+    }
+  } else if (cleaned.startsWith("234") && cleaned.length >= 11) {
+    nationalDigits = cleaned.slice(3);
+  } else if (cleaned.startsWith("0") && cleaned.length === 11) {
+    nationalDigits = cleaned.slice(1);
+  } else {
+    throw new Error(
+      `Invalid Nigerian phone number '${rawText}'. Expected 11-digit local format (e.g. 08031234567) or +234 followed by 10 national digits.`
+    );
   }
 
-  return `+234${digits}`;
+  if (nationalDigits.length !== 10) {
+    throw new Error(
+      `Invalid Nigerian phone number '${rawText}': expected 10 national digits after +234, got ${nationalDigits.length}.`
+    );
+  }
+
+  if (nationalDigits[0] === "0" || new Set(nationalDigits.split("")).size === 1) {
+    throw new Error(
+      `Invalid Nigerian phone number '${rawText}': cannot be all zeros, repeating digits, or start with 0 after +234.`
+    );
+  }
+
+  const normalized = `+234${nationalDigits}`;
+  const prefix = nationalDigits.slice(0, 2);
+  if (STANDARD_NG_MOBILE_PREFIXES.has(prefix)) {
+    return { value: normalized, warnings: [] };
+  }
+
+  return {
+    value: normalized,
+    warnings: [
+      `Unusual or fixed-line Nigerian prefix '${prefix}' on '${rawText}' normalized to '${normalized}'.`,
+    ],
+  };
+}
+
+export function normalizeNigerianPhone(rawPhone: string): string {
+  const result = normalizeNigerianPhoneWithDiagnostics(rawPhone);
+  if (result.value === null) {
+    throw new Error("Phone number cannot be empty.");
+  }
+  return result.value;
 }
 
 export function normalizeGender(rawGender: string): "male" | "female" | "other" | "unknown" {
   const mapped = GENDER_MAP[rawGender.trim().toLowerCase()];
   if (!mapped) {
-    throw new Error(`Unsupported gender '${rawGender}'. Expected M, F, Male, Female, Other, or Unknown.`);
+    throw new Error(
+      `Unsupported gender '${rawGender}'. Expected M, F, Male, Female, Other, or Unknown.`
+    );
   }
   return mapped;
 }
@@ -156,12 +249,15 @@ export function parseLegacyDate(rawDate: string, allowFuture = false): string {
     month = m;
     day = d;
   } else if (/^\d{2}[/-]\d{2}[/-]\d{4}$/.test(text)) {
+    // Explicit Nigerian day-first convention (DD/MM/YYYY or DD-MM-YYYY)
     const [d, m, y] = text.split(/[/-]/).map(Number);
     year = y;
     month = m;
     day = d;
   } else {
-    throw new Error(`Invalid date '${rawDate}'. Supported formats: YYYY-MM-DD or DD/MM/YYYY.`);
+    throw new Error(
+      `Invalid calendar date '${rawDate}'. Supported formats: YYYY-MM-DD, DD/MM/YYYY (day-first), or DD-MM-YYYY.`
+    );
   }
 
   const dt = new Date(Date.UTC(year, month - 1, day));
@@ -177,10 +273,35 @@ export function parseLegacyDate(rawDate: string, allowFuture = false): string {
   if (!allowFuture) {
     const todayIso = new Date().toISOString().slice(0, 10);
     if (iso > todayIso) {
-      throw new Error(`Date of birth '${iso}' cannot be in the future.`);
+      throw new Error(`Date '${iso}' cannot be in the future.`);
     }
   }
   return iso;
+}
+
+export function parseEncounterDatetime(rawDt: string): string {
+  const text = rawDt.trim();
+  if (!text) {
+    throw new Error("Encounter date cannot be empty.");
+  }
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2})?$/.test(text)) {
+    const parsed = new Date(text);
+    if (!Number.isNaN(parsed.getTime())) {
+      return text.endsWith("Z") || /[+-]\d{2}:\d{2}$/.test(text) ? text : `${text}+01:00`;
+    }
+  }
+  const dmyTimeMatch = text.match(/^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (dmyTimeMatch) {
+    const [, dd, mm, yyyy, hh, min, ss = "00"] = dmyTimeMatch;
+    const isoDate = parseLegacyDate(`${dd}/${mm}/${yyyy}`, true);
+    const hour = Number(hh);
+    const minute = Number(min);
+    const second = Number(ss);
+    if (hour <= 23 && minute <= 59 && second <= 59) {
+      return `${isoDate}T${hh}:${min}:${ss}+01:00`;
+    }
+  }
+  return parseLegacyDate(text, true);
 }
 
 export function deterministicUuid(seed: string): string {
@@ -203,8 +324,27 @@ export function deterministicUuid(seed: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
-export function translateLegacyRecord(input: LegacyEncounterInput): TranslationOutcome {
-  const errors: string[] = [];
+function optionalMeta(
+  enabled: boolean,
+  profileUri?: string
+): { meta: { profile: string[] } } | Record<string, never> {
+  if (enabled && profileUri && profileUri.trim()) {
+    return { meta: { profile: [profileUri.trim()] } };
+  }
+  return {};
+}
+
+export function translateLegacyRecord(
+  input: LegacyEncounterInput,
+  options: TranslationOptions = {}
+): TranslationOutcome {
+  const includeProfileMeta = Boolean(options.includeProfileMeta);
+  const profiles = { ...DEFAULT_REFERENCE_PROFILES, ...(options.referenceProfiles ?? {}) };
+
+  const fieldErrors: FieldErrorItem[] = [];
+  const pushError = (field: string, message: string) => {
+    fieldErrors.push({ field, message });
+  };
   const clean = (v?: string | null) => (v ?? "").trim().replace(/\s+/g, " ");
 
   const facilityCode = clean(input.facility_code);
@@ -217,23 +357,26 @@ export function translateLegacyRecord(input: LegacyEncounterInput): TranslationO
   const diagnosisText = clean(input.diagnosis_text);
   const visitType = (clean(input.visit_type).toLowerCase() || "outpatient") as VisitType;
 
-  if (facilityCode.length < 2) errors.push("facility_code is required.");
-  if (!hospitalPatientId) errors.push("hospital_patient_id is required.");
-  if (!surname) errors.push("surname is required.");
-  if (!otherNames) errors.push("other_names is required.");
-  if (addressLine.length < 2) errors.push("address_line is required.");
-  if (lga.length < 2) errors.push("lga is required.");
-  if (state.length < 2) errors.push("state is required.");
-  if (diagnosisText.length < 2) errors.push("diagnosis_text is required.");
+  if (facilityCode.length < 2) pushError("facility_code", "facility_code is required.");
+  if (!hospitalPatientId) pushError("hospital_patient_id", "hospital_patient_id is required.");
+  if (!surname) pushError("surname", "surname is required.");
+  if (!otherNames) pushError("other_names", "other_names is required.");
+  if (addressLine.length < 2) pushError("address_line", "address_line is required.");
+  if (lga.length < 2) pushError("lga", "lga is required.");
+  if (state.length < 2) pushError("state", "state is required.");
+  if (diagnosisText.length < 2) pushError("diagnosis_text", "diagnosis_text is required.");
   if (!VISIT_TYPE_MAP[visitType]) {
-    errors.push(`Invalid visit_type '${input.visit_type}'. Expected outpatient, emergency, or inpatient.`);
+    pushError(
+      "visit_type",
+      `Invalid visit_type '${input.visit_type}'. Expected outpatient, emergency, or inpatient.`
+    );
   }
 
   let nin: string | null = null;
   const rawNin = (input.nin ?? "").replace(/[\s-]/g, "");
   if (rawNin) {
     if (!/^\d{11}$/.test(rawNin)) {
-      errors.push("NIN must be exactly 11 digits when provided.");
+      pushError("nin", "NIN must be exactly 11 digits when provided.");
     } else {
       nin = rawNin;
     }
@@ -243,74 +386,109 @@ export function translateLegacyRecord(input: LegacyEncounterInput): TranslationO
   try {
     normalizedGender = normalizeGender(String(input.gender ?? ""));
   } catch (err) {
-    errors.push((err as Error).message);
+    pushError("gender", (err as Error).message);
   }
 
   let isoDob = "";
   try {
     isoDob = parseLegacyDate(String(input.date_of_birth ?? ""), false);
   } catch (err) {
-    errors.push((err as Error).message);
+    pushError("date_of_birth", (err as Error).message);
   }
 
-  let normalizedPhone = "";
+  let normalizedPhone: string | null = null;
+  let phoneWarnings: string[] = [];
   try {
-    normalizedPhone = normalizeNigerianPhone(String(input.phone_number ?? ""));
+    const phoneDiag = normalizeNigerianPhoneWithDiagnostics(input.phone_number);
+    normalizedPhone = phoneDiag.value;
+    phoneWarnings = phoneDiag.warnings;
   } catch (err) {
-    errors.push((err as Error).message);
+    pushError("phone_number", (err as Error).message);
   }
 
   let encounterDateIso = "";
   try {
-    encounterDateIso = parseLegacyDate(String(input.encounter_date ?? ""), true);
+    encounterDateIso = parseEncounterDatetime(String(input.encounter_date ?? ""));
   } catch (err) {
-    errors.push((err as Error).message);
+    pushError("encounter_date", (err as Error).message);
   }
 
   let icd10: string | null = null;
   const rawIcd = clean(input.icd10_code).toUpperCase();
   if (rawIcd) {
     if (!ICD10_REGEX.test(rawIcd)) {
-      errors.push(`Invalid ICD-10 code '${rawIcd}'. Expected format such as 'B50.9' or 'I10'.`);
+      pushError(
+        "icd10_code",
+        `Invalid ICD-10 code '${rawIcd}'. Expected format such as 'B50.9' or 'I10'.`
+      );
     } else {
       icd10 = rawIcd;
     }
   }
 
+  const v = input.vitals;
+  if (v) {
+    if (v.systolic_bp != null && (v.systolic_bp < 40 || v.systolic_bp > 320)) {
+      pushError("vitals.systolic_bp", "systolic_bp must be between 40 and 320 mmHg.");
+    }
+    if (v.diastolic_bp != null && (v.diastolic_bp < 20 || v.diastolic_bp > 200)) {
+      pushError("vitals.diastolic_bp", "diastolic_bp must be between 20 and 200 mmHg.");
+    }
+    if (v.temperature_c != null && (v.temperature_c < 30 || v.temperature_c > 45)) {
+      pushError("vitals.temperature_c", "temperature_c must be between 30.0 and 45.0 °C.");
+    }
+    if (v.weight_kg != null && (v.weight_kg <= 0.5 || v.weight_kg > 350)) {
+      pushError("vitals.weight_kg", "weight_kg must be between 0.5 and 350.0 kg.");
+    }
+    if (v.muac_cm != null && (v.muac_cm < 5 || v.muac_cm > 60)) {
+      pushError("vitals.muac_cm", "muac_cm must be between 5.0 and 60.0 cm.");
+    }
+  }
+
   const labResults = input.lab_results ?? [];
-  for (const lab of labResults) {
+  labResults.forEach((lab, idx) => {
     if (!clean(lab.test_name) || !clean(lab.value)) {
-      errors.push("Each lab result requires test_name and value.");
+      pushError(`lab_results.${idx}`, "Each lab result requires test_name and value.");
     }
     if (lab.loinc_code && clean(lab.loinc_code) && !LOINC_REGEX.test(clean(lab.loinc_code))) {
-      errors.push(`Invalid LOINC code '${lab.loinc_code}' on lab '${lab.test_name}'.`);
+      pushError(
+        `lab_results.${idx}.loinc_code`,
+        `Invalid LOINC code '${lab.loinc_code}' on lab '${lab.test_name}'.`
+      );
     }
-  }
+  });
 
   const immunizations = input.immunizations ?? [];
-  for (const imm of immunizations) {
+  immunizations.forEach((imm, idx) => {
     if (!clean(imm.vaccine_name)) {
-      errors.push("Each immunization entry requires vaccine_name.");
+      pushError(`immunizations.${idx}.vaccine_name`, "Each immunization entry requires vaccine_name.");
     }
-  }
+  });
 
   const medications = input.medications ?? [];
-  for (const med of medications) {
+  medications.forEach((med, idx) => {
     if (!clean(med.medication_name) || !clean(med.dosage_text)) {
-      errors.push("Each medication order requires medication_name and dosage_text.");
+      pushError(
+        `medications.${idx}`,
+        "Each medication order requires medication_name and dosage_text."
+      );
     }
-  }
+  });
 
-  if (errors.length > 0) {
+  const errors = fieldErrors.map((e) => e.message);
+
+  if (fieldErrors.length > 0) {
     return {
       ok: false,
       errors,
+      fieldErrors,
+      warnings: [],
       checks: [
         {
           id: "validation",
           status: "fail",
-          label: "Validation Failed",
-          detail: errors[0],
+          label: `Validation Failed (${fieldErrors[0].field})`,
+          detail: fieldErrors[0].message,
         },
       ],
       patientResource: null,
@@ -361,9 +539,7 @@ export function translateLegacyRecord(input: LegacyEncounterInput): TranslationO
   const fullName = `${otherNames} ${surname}`.trim();
   const patientResource: Record<string, unknown> = {
     resourceType: "Patient",
-    meta: {
-      profile: ["https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-patient"],
-    },
+    ...optionalMeta(includeProfileMeta, profiles.patient),
     identifier: identifiers,
     active: true,
     name: [
@@ -374,13 +550,17 @@ export function translateLegacyRecord(input: LegacyEncounterInput): TranslationO
         given: otherNames.split(" ").filter(Boolean),
       },
     ],
-    telecom: [
-      {
-        system: "phone",
-        value: normalizedPhone,
-        use: "mobile",
-      },
-    ],
+    ...(normalizedPhone
+      ? {
+          telecom: [
+            {
+              system: "phone",
+              value: normalizedPhone,
+              use: "mobile",
+            },
+          ],
+        }
+      : {}),
     gender: normalizedGender,
     birthDate: isoDob,
     address: [
@@ -415,9 +595,7 @@ export function translateLegacyRecord(input: LegacyEncounterInput): TranslationO
 
   const encounterResource: Record<string, unknown> = {
     resourceType: "Encounter",
-    meta: {
-      profile: ["https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-encounter"],
-    },
+    ...optionalMeta(includeProfileMeta, profiles.encounter),
     status: "finished",
     class: {
       system: "http://terminology.hl7.org/CodeSystem/v3-ActCode",
@@ -454,9 +632,7 @@ export function translateLegacyRecord(input: LegacyEncounterInput): TranslationO
 
   const conditionResource: Record<string, unknown> = {
     resourceType: "Condition",
-    meta: {
-      profile: ["https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-condition"],
-    },
+    ...optionalMeta(includeProfileMeta, profiles.condition),
     clinicalStatus: {
       coding: [
         {
@@ -539,7 +715,6 @@ export function translateLegacyRecord(input: LegacyEncounterInput): TranslationO
   ];
 
   // Vital Signs Observations
-  const v = input.vitals;
   const vitalCategory = [
     {
       coding: [
@@ -584,9 +759,7 @@ export function translateLegacyRecord(input: LegacyEncounterInput): TranslationO
       fullUrl: `urn:uuid:${deterministicUuid(`vital-bp:${encounterUuid}`)}`,
       resource: {
         resourceType: "Observation",
-        meta: {
-          profile: ["https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-observation"],
-        },
+        ...optionalMeta(includeProfileMeta, profiles.observation),
         status: "final",
         category: vitalCategory,
         code: {
@@ -652,9 +825,7 @@ export function translateLegacyRecord(input: LegacyEncounterInput): TranslationO
       fullUrl: `urn:uuid:${deterministicUuid(`vital-${sv.key}:${encounterUuid}`)}`,
       resource: {
         resourceType: "Observation",
-        meta: {
-          profile: ["https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-observation"],
-        },
+        ...optionalMeta(includeProfileMeta, profiles.observation),
         status: "final",
         category: vitalCategory,
         code: {
@@ -695,9 +866,7 @@ export function translateLegacyRecord(input: LegacyEncounterInput): TranslationO
         fullUrl: obsRef,
         resource: {
           resourceType: "Observation",
-          meta: {
-            profile: ["https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-observation"],
-          },
+          ...optionalMeta(includeProfileMeta, profiles.observation),
           status: "final",
           category: [
             {
@@ -732,7 +901,9 @@ export function translateLegacyRecord(input: LegacyEncounterInput): TranslationO
                 valueQuantity: {
                   value: numericVal,
                   unit: clean(lab.unit) || "1",
-                  ...(clean(lab.unit) ? { system: "http://unitsofmeasure.org", code: clean(lab.unit) } : {}),
+                  ...(clean(lab.unit)
+                    ? { system: "http://unitsofmeasure.org", code: clean(lab.unit) }
+                    : {}),
                 },
               }
             : { valueString: clean(lab.value) }),
@@ -790,9 +961,7 @@ export function translateLegacyRecord(input: LegacyEncounterInput): TranslationO
       fullUrl: `urn:uuid:${immUuid}`,
       resource: {
         resourceType: "Immunization",
-        meta: {
-          profile: ["https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-immunization"],
-        },
+        ...optionalMeta(includeProfileMeta, profiles.immunization),
         status: "completed",
         vaccineCode: {
           ...(clean(imm.vaccine_code)
@@ -827,9 +996,7 @@ export function translateLegacyRecord(input: LegacyEncounterInput): TranslationO
       fullUrl: `urn:uuid:${medUuid}`,
       resource: {
         resourceType: "MedicationRequest",
-        meta: {
-          profile: ["https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-medicationrequest"],
-        },
+        ...optionalMeta(includeProfileMeta, profiles.medicationrequest),
         status: "active",
         intent: "order",
         medicationCodeableConcept: { text: med.medication_name },
@@ -866,13 +1033,30 @@ export function translateLegacyRecord(input: LegacyEncounterInput): TranslationO
     entry: entries,
   };
 
+  const phoneCheck: ValidationCheckItem =
+    normalizedPhone === null
+      ? {
+          id: "phone",
+          status: "info",
+          label: "Phone Omitted (Optional)",
+          detail: phoneWarnings[0] ?? "Patient.telecom left empty.",
+        }
+      : phoneWarnings.length > 0
+      ? {
+          id: "phone",
+          status: "info",
+          label: "Phone Normalized (Advisory)",
+          detail: phoneWarnings[0],
+        }
+      : {
+          id: "phone",
+          status: "pass",
+          label: "Phone E.164 Normalized",
+          detail: `${String(input.phone_number).trim()} -> ${normalizedPhone}`,
+        };
+
   const checks: ValidationCheckItem[] = [
-    {
-      id: "phone",
-      status: "pass",
-      label: "Phone E.164 Normalized",
-      detail: `${String(input.phone_number).trim()} -> ${normalizedPhone}`,
-    },
+    phoneCheck,
     {
       id: "date-gender",
       status: "pass",
@@ -888,14 +1072,16 @@ export function translateLegacyRecord(input: LegacyEncounterInput): TranslationO
     {
       id: "bundle",
       status: "pass",
-      label: "FHIR R4 Transaction Valid",
-      detail: `${entries.length} resources packaged atomically`,
+      label: includeProfileMeta ? "FHIR R4 + Reference Meta" : "Base FHIR R4 Transaction",
+      detail: `${entries.length} resources · Meta.profile ${includeProfileMeta ? "attached" : "omitted by default"}`,
     },
   ];
 
   return {
     ok: true,
     errors: [],
+    fieldErrors: [],
+    warnings: phoneWarnings,
     checks,
     patientResource,
     bundleResource,
