@@ -21,6 +21,7 @@ from app.schemas import (
     InvalidColumnMappingError,
     LegacyEncounterRecord,
     LegacyPatientRecord,
+    REQUIRED_MAPPED_FIELDS,
     apply_column_mapping,
     validate_column_mapping,
 )
@@ -180,6 +181,19 @@ async def health_check(settings: Settings = Depends(get_settings)) -> Dict[str, 
     }
 
 
+@app.get("/api/v1/schema/fields", tags=["System"])
+async def get_schema_fields() -> Dict[str, Any]:
+    """Return canonical target fields and required mapping metadata for EMR integrators."""
+    required = sorted(REQUIRED_MAPPED_FIELDS)
+    optional = sorted(ALLOWED_TARGET_FIELDS - REQUIRED_MAPPED_FIELDS)
+    return {
+        "required_fields": required,
+        "optional_fields": optional,
+        "allowed_target_fields": sorted(ALLOWED_TARGET_FIELDS),
+        "date_formats": ["YYYY-MM-DD", "DD/MM/YYYY", "DD-MM-YYYY"],
+    }
+
+
 @app.post("/api/v1/translate/patient", tags=["Translation"])
 async def translate_patient(
     record: LegacyPatientRecord,
@@ -232,8 +246,17 @@ async def translate_csv(
     settings: Settings = Depends(get_settings),
 ) -> Dict[str, Any]:
     """Parse raw CSV clinic exports, validate column_mapping upfront, and convert each row."""
-    reader = csv.DictReader(io.StringIO(payload.csv_text.strip()))
-    rows = [dict(row) for row in reader if any(str(v).strip() for v in row.values())]
+    cleaned_csv = payload.csv_text.lstrip("\ufeff").strip()
+    reader = csv.DictReader(io.StringIO(cleaned_csv))
+    rows: List[Dict[str, Any]] = []
+    for row in reader:
+        clean_row = {
+            k: (v if v is not None else "")
+            for k, v in row.items()
+            if k is not None
+        }
+        if any(str(v).strip() for v in clean_row.values()):
+            rows.append(clean_row)
     if not rows:
         raise HTTPException(
             status_code=422,

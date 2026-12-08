@@ -21,8 +21,11 @@ services:
     ports:
       - "8000:8000"
     environment:
+      - ENVIRONMENT_MODE=sandbox
       - FHIR_BASE_URL=http://hapi-fhir:8080/fhir
       - ALLOW_EXTERNAL_SYNC=true
+      - INCLUDE_PROFILE_META=false
+      - MAX_BATCH_ROWS=500
       - NIN_OID_SYSTEM=urn:oid:2.16.840.1.113883.3.9143.1
       - HFR_SYSTEM_URI=https://hfr.health.gov.ng
     depends_on:

@@ -167,7 +167,7 @@ export function parseCsvRows(csvText: string): {
   let currentVal = "";
   let inQuotes = false;
 
-  const text = csvText.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+  const text = csvText.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
   if (!text) return { headers: [], rows: [] };
 
   for (let i = 0; i < text.length; i++) {
@@ -232,7 +232,7 @@ export function applyColumnMapping(
   columnMapping: Record<string, string>
 ): LegacyEncounterInput {
   const mapped: Record<string, unknown> = {};
-  const vitals: Record<string, number> = {};
+  const vitals: Record<string, unknown> = {};
 
   for (const [rawKey, rawVal] of Object.entries(rawRow)) {
     const targetKey = columnMapping[rawKey] ?? rawKey;
@@ -243,9 +243,7 @@ export function applyColumnMapping(
       const strVal = String(rawVal ?? "").trim();
       if (strVal !== "") {
         const num = Number(strVal);
-        if (!Number.isNaN(num)) {
-          vitals[subKey] = num;
-        }
+        vitals[subKey] = Number.isNaN(num) ? strVal : num;
       }
     } else {
       mapped[targetKey] = rawVal;

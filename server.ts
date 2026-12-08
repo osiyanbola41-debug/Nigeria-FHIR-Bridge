@@ -4,7 +4,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer as createViteServer } from "vite";
 import { translateLegacyRecord, type LegacyEncounterInput } from "./src/fhirMapper.ts";
-import { parseCsvRows, runBatchTranslation, validateColumnMapping } from "./src/batchParser.ts";
+import {
+  ALLOWED_TARGET_FIELDS,
+  REQUIRED_MAPPED_FIELDS,
+  parseCsvRows,
+  runBatchTranslation,
+  validateColumnMapping,
+} from "./src/batchParser.ts";
 import { validateFhirPayload } from "./src/validator.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -84,6 +90,19 @@ async function startServer() {
       include_profile_meta: INCLUDE_PROFILE_META,
       max_batch_rows: MAX_BATCH_ROWS,
       reference_repository: "https://github.com/digitalhealth-gov-ng/Nigeria-Core",
+    });
+  });
+
+  app.get("/api/v1/schema/fields", (_req, res) => {
+    const required = Array.from(REQUIRED_MAPPED_FIELDS).sort();
+    const optional = Array.from(ALLOWED_TARGET_FIELDS)
+      .filter((f) => !REQUIRED_MAPPED_FIELDS.has(f))
+      .sort();
+    res.json({
+      required_fields: required,
+      optional_fields: optional,
+      allowed_target_fields: Array.from(ALLOWED_TARGET_FIELDS).sort(),
+      date_formats: ["YYYY-MM-DD", "DD/MM/YYYY", "DD-MM-YYYY"],
     });
   });
 

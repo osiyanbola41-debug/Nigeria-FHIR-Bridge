@@ -375,6 +375,15 @@
     let latestPayload = null;
     let latestBatchBundles = [];
 
+    function escapeHtml(value) {
+      return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
     document.querySelectorAll("[data-nav]").forEach((btn) => {
       btn.addEventListener("click", () => {
         document.querySelectorAll("[data-nav]").forEach((b) => b.classList.remove("active"));
@@ -449,15 +458,15 @@
         const data = await res.json();
         if (!res.ok) throw new Error(JSON.stringify(data.detail || data));
         latestBundle = data;
-        const types = (data.entry || []).map((e) => e.resource?.resourceType).join(", ");
-        const phoneVal = data.entry?.[0]?.resource?.telecom?.[0]?.value || "Omitted";
+        const types = (data.entry || []).map((e) => escapeHtml(e.resource?.resourceType)).join(", ");
+        const phoneVal = escapeHtml(data.entry?.[0]?.resource?.telecom?.[0]?.value || "Omitted");
         checksGrid.innerHTML = `
           <div class="check-item pass"><strong>PASS · Base FHIR R4 Bundle</strong><br><span class="font-mono">${(data.entry || []).length} resources: ${types}</span></div>
-          <div class="check-item pass"><strong>PASS · Normalized Patient</strong><br><span class="font-mono">Phone: ${phoneVal} · DOB ${data.entry?.[0]?.resource?.birthDate || ""}</span></div>
+          <div class="check-item pass"><strong>PASS · Normalized Patient</strong><br><span class="font-mono">Phone: ${phoneVal} · DOB ${escapeHtml(data.entry?.[0]?.resource?.birthDate || "")}</span></div>
         `;
         renderOutput();
       } catch (err) {
-        checksGrid.innerHTML = `<div class="check-item fail" style="grid-column:span 2;"><strong>FAIL · Validation Error</strong><br><span class="font-mono">${err.message}</span></div>`;
+        checksGrid.innerHTML = `<div class="check-item fail" style="grid-column:span 2;"><strong>FAIL · Validation Error</strong><br><span class="font-mono">${escapeHtml(err.message)}</span></div>`;
       }
     }
 
@@ -492,9 +501,9 @@
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail?.error || JSON.stringify(data.detail));
-        el.innerHTML = `<strong style="color:#047857;">Synced HTTP ${data.status_code}</strong> · ${data.fhir_server} (${data.environment_mode})`;
+        el.innerHTML = `<strong style="color:#047857;">Synced HTTP ${escapeHtml(data.status_code)}</strong> · ${escapeHtml(data.fhir_server)} (${escapeHtml(data.environment_mode)})`;
       } catch (err) {
-        el.innerHTML = `<strong style="color:#b91c1c;">Sync Failed</strong> · ${err.message}`;
+        el.innerHTML = `<strong style="color:#b91c1c;">Sync Failed</strong> · ${escapeHtml(err.message)}`;
       }
     });
 
@@ -524,7 +533,7 @@
         const data = await res.json();
         if (!res.ok) {
           const detail = data.detail || {};
-          container.innerHTML = `<div class="error-box"><strong>Batch Rejected (${res.status} · ${detail.error || "error"}):</strong> ${detail.message || JSON.stringify(detail)}</div>`;
+          container.innerHTML = `<div class="error-box"><strong>Batch Rejected (${escapeHtml(res.status)} · ${escapeHtml(detail.error || "error")}):</strong> ${escapeHtml(detail.message || JSON.stringify(detail))}</div>`;
           latestBatchBundles = [];
           document.getElementById("btnDownloadBatch").disabled = true;
           return;
@@ -532,12 +541,12 @@
         latestBatchBundles = (data.results || []).filter((r) => r.status === "ok").map((r) => r.bundle);
         document.getElementById("btnDownloadBatch").disabled = latestBatchBundles.length === 0;
         container.innerHTML = `
-          <p style="margin-top:0;font-size:13px;"><strong>Total:</strong> ${data.total} · <strong style="color:#047857;">Succeeded:</strong> ${data.succeeded} · <strong style="color:#b91c1c;">Failed:</strong> ${data.failed} · <strong style="color:#b45309;">Warnings:</strong> ${data.warnings_count}</p>
+          <p style="margin-top:0;font-size:13px;"><strong>Total:</strong> ${escapeHtml(data.total)} · <strong style="color:#047857;">Succeeded:</strong> ${escapeHtml(data.succeeded)} · <strong style="color:#b91c1c;">Failed:</strong> ${escapeHtml(data.failed)} · <strong style="color:#b45309;">Warnings:</strong> ${escapeHtml(data.warnings_count)}</p>
           <table><thead><tr><th>Row</th><th>Folder ID</th><th>Status / Diagnostics</th><th>Resources</th></tr></thead><tbody>
-          ${(data.results || []).map((r) => `<tr><td>${r.row_index}</td><td class="font-mono">${r.hospital_patient_id}</td><td>${r.status === "ok" ? (r.warnings?.length ? `OK (Warn: ${r.warnings.join("; ")})` : "OK") : `ERROR (${r.field || "record"}): ${r.message}`}</td><td class="font-mono">${r.resource_count}</td></tr>`).join("")}
+          ${(data.results || []).map((r) => `<tr><td>${escapeHtml(r.row_index)}</td><td class="font-mono">${escapeHtml(r.hospital_patient_id)}</td><td>${r.status === "ok" ? (r.warnings?.length ? `OK (Warn: ${escapeHtml(r.warnings.join("; "))})` : "OK") : `ERROR (${escapeHtml(r.field || "record")}): ${escapeHtml(r.message)}`}</td><td class="font-mono">${escapeHtml(r.resource_count)}</td></tr>`).join("")}
           </tbody></table>`;
       } catch (err) {
-        container.innerHTML = `<div class="error-box">${err.message}</div>`;
+        container.innerHTML = `<div class="error-box">${escapeHtml(err.message)}</div>`;
       }
     });
     document.getElementById("btnDownloadBatch").addEventListener("click", () => {
@@ -552,18 +561,23 @@
       document.getElementById("validatorInput").value = JSON.stringify(latestBundle || {}, null, 2);
     });
     document.getElementById("btnRunValidator").addEventListener("click", async () => {
-      const payload = JSON.parse(document.getElementById("validatorInput").value || "{}");
-      const res = await fetch("/api/v1/validate/fhir", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-      const report = await res.json();
-      document.getElementById("validatorOutput").innerHTML = `
-        <p style="margin-top:0;font-size:13px;"><strong>Base FHIR R4:</strong> ${report.base_fhir_r4_valid ? "VALID" : "INVALID"} · Pass: ${report.summary?.pass} · Warn: ${report.summary?.warn} · Fail: ${report.summary?.fail}</p>
-        <div class="checks-grid" style="grid-template-columns:1fr;">
-          ${(report.checks || []).map((c) => `<div class="check-item ${c.status}"><strong>${c.status.toUpperCase()} · [${c.tier}] ${c.rule_id}</strong> — ${c.title}<br><span class="font-mono">${c.path}: ${c.message}</span></div>`).join("")}
-        </div>`;
+      const outEl = document.getElementById("validatorOutput");
+      try {
+        const payload = JSON.parse(document.getElementById("validatorInput").value || "{}");
+        const res = await fetch("/api/v1/validate/fhir", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const report = await res.json();
+        outEl.innerHTML = `
+          <p style="margin-top:0;font-size:13px;"><strong>Base FHIR R4:</strong> ${report.base_fhir_r4_valid ? "VALID" : "INVALID"} · Pass: ${escapeHtml(report.summary?.pass)} · Warn: ${escapeHtml(report.summary?.warn)} · Fail: ${escapeHtml(report.summary?.fail)}</p>
+          <div class="checks-grid" style="grid-template-columns:1fr;">
+            ${(report.checks || []).map((c) => `<div class="check-item ${escapeHtml(c.status)}"><strong>${escapeHtml(String(c.status).toUpperCase())} · [${escapeHtml(c.tier)}] ${escapeHtml(c.rule_id)}</strong> — ${escapeHtml(c.title)}<br><span class="font-mono">${escapeHtml(c.path)}: ${escapeHtml(c.message)}</span></div>`).join("")}
+          </div>`;
+      } catch (err) {
+        outEl.innerHTML = `<div class="error-box"><strong>Invalid JSON / Validator Error:</strong> ${escapeHtml(err.message)}</div>`;
+      }
     });
 
     fetch("/health")

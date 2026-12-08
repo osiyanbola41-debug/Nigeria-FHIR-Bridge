@@ -226,6 +226,11 @@ const API_ENDPOINTS = [
     desc: "Service status, environment_mode (sandbox/production), max_batch_rows, and FHIR target",
   },
   {
+    method: "GET",
+    path: "/api/v1/schema/fields",
+    desc: "Canonical target fields, required/optional mapping rules, and supported Nigerian date formats",
+  },
+  {
     method: "POST",
     path: "/api/v1/translate/patient",
     desc: "Legacy demographics -> Base HL7 FHIR R4 Patient JSON (optional ?include_profile_meta=true)",

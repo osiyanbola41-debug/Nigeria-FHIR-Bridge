@@ -231,3 +231,83 @@ def normalize_loinc(raw_loinc: Optional[str]) -> Optional[str]:
             f"Invalid LOINC code '{raw_loinc}'. Expected numeric format like '70569-9'."
         )
     return cleaned
+
+
+NIGERIAN_STATES = {
+    "Abia",
+    "Adamawa",
+    "Akwa Ibom",
+    "Anambra",
+    "Bauchi",
+    "Bayelsa",
+    "Benue",
+    "Borno",
+    "Cross River",
+    "Delta",
+    "Ebonyi",
+    "Edo",
+    "Ekiti",
+    "Enugu",
+    "FCT Abuja",
+    "Gombe",
+    "Imo",
+    "Jigawa",
+    "Kaduna",
+    "Kano",
+    "Katsina",
+    "Kebbi",
+    "Kogi",
+    "Kwara",
+    "Lagos",
+    "Nasarawa",
+    "Niger",
+    "Ogun",
+    "Ondo",
+    "Osun",
+    "Oyo",
+    "Plateau",
+    "Rivers",
+    "Sokoto",
+    "Taraba",
+    "Yobe",
+    "Zamfara",
+}
+
+_STATE_CANONICAL_LOOKUP = {state.lower(): state for state in NIGERIAN_STATES}
+_STATE_ALIASES = {
+    "fct": "FCT Abuja",
+    "abuja": "FCT Abuja",
+    "abuja fct": "FCT Abuja",
+    "fct abuja": "FCT Abuja",
+    "fct - abuja": "FCT Abuja",
+    "federal capital territory": "FCT Abuja",
+    "nassarawa": "Nasarawa",
+    "akwa-ibom": "Akwa Ibom",
+    "cross-river": "Cross River",
+}
+
+
+def normalize_nigerian_state(raw_state: str) -> NormalizationResult:
+    """Normalize common Nigerian state/FCT variants cleanly with advisory warning on unknown names."""
+    cleaned = " ".join(str(raw_state).strip().split())
+    if len(cleaned) < 2:
+        raise ValueError("State must be at least 2 characters.")
+
+    lowered = cleaned.lower()
+    if lowered.endswith(" state") and len(lowered) > 6:
+        lowered_base = lowered[:-6].strip()
+    else:
+        lowered_base = lowered
+
+    if lowered_base in _STATE_ALIASES:
+        return NormalizationResult(value=_STATE_ALIASES[lowered_base], warnings=[])
+    if lowered_base in _STATE_CANONICAL_LOOKUP:
+        return NormalizationResult(value=_STATE_CANONICAL_LOOKUP[lowered_base], warnings=[])
+
+    return NormalizationResult(
+        value=cleaned,
+        warnings=[
+            f"Unrecognized Nigerian state '{cleaned}' retained verbatim; verify spelling against Nigeria 36 states + FCT."
+        ],
+    )
+

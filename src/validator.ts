@@ -268,6 +268,26 @@ export function validateFhirPayload(
           : "One or more vital-sign Observations are missing http://loinc.org coding.",
       });
     }
+
+    const encounterEntries = entries
+      .map((e) => (e.resource ?? {}) as Record<string, unknown>)
+      .filter((res) => res.resourceType === "Encounter");
+    if (encounterEntries.length > 0) {
+      const hfrOk = encounterEntries.every((enc) => {
+        const sp = enc.serviceProvider as { identifier?: { value?: string } } | undefined;
+        return Boolean(sp?.identifier?.value);
+      });
+      checks.push({
+        rule_id: "NG-ENCOUNTER-HFR",
+        tier: "reference_advisory",
+        status: hfrOk ? "pass" : "warn",
+        title: "Encounter Facility HFR Identifier",
+        path: "Encounter.serviceProvider.identifier",
+        message: hfrOk
+          ? "Encounter.serviceProvider carries an HFR facility identifier."
+          : "Encounter.serviceProvider.identifier is missing; Nigerian facility reporting recommends attaching the HFR facility code.",
+      });
+    }
   }
 
   const summary = {

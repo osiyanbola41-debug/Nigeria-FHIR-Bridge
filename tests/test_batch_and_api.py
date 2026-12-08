@@ -207,3 +207,22 @@ def test_sync_bundle_returns_structured_operation_outcome_error(monkeypatch) -> 
     assert detail["error_type"] == "upstream_operation_outcome"
     assert detail["environment_mode"] == "sandbox"
     assert detail["operation_outcome"]["resourceType"] == "OperationOutcome"
+
+
+def test_schema_fields_discovery_and_excel_utf8_bom_csv() -> None:
+    schema_res = client.get("/api/v1/schema/fields")
+    assert schema_res.status_code == 200
+    schema_body = schema_res.json()
+    assert "facility_code" in schema_body["required_fields"]
+    assert "phone_number" in schema_body["optional_fields"]
+
+    bom_csv = "\ufefffacility_code,hospital_patient_id,surname,other_names,gender,date_of_birth,address_line,lga,state,encounter_date,visit_type,diagnosis_text\nNG-LA-HFR-00412,LGH/1,Adebayo,Chinedu,M,14/08/1988,14 Bode Thomas St,Surulere,Lagos State,2026-10-14,outpatient,Malaria"
+    csv_res = client.post("/api/v1/translate/csv", json={"csv_text": bom_csv, "column_mapping": {}})
+    assert csv_res.status_code == 200
+    body = csv_res.json()
+    assert body["succeeded"] == 1
+    assert body["results"][0]["bundle"]["entry"][0]["resource"]["address"][0]["state"] == "Lagos"
+
+    report = client.post("/api/v1/validate/fhir", json=body["results"][0]["bundle"]).json()
+    assert any(c["rule_id"] == "NG-ENCOUNTER-HFR" and c["status"] == "pass" for c in report["checks"])
+

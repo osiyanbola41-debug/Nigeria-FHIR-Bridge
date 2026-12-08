@@ -311,6 +311,29 @@ def validate_fhir_payload(
                 )
             )
 
+        encounter_entries = [
+            (idx, e.get("resource", {}))
+            for idx, e in enumerate(entries)
+            if isinstance(e.get("resource"), dict) and e["resource"].get("resourceType") == "Encounter"
+        ]
+        if encounter_entries:
+            hfr_ok = all(
+                bool(enc.get("serviceProvider", {}).get("identifier", {}).get("value"))
+                for _, enc in encounter_entries
+            )
+            checks.append(
+                _make_check(
+                    "NG-ENCOUNTER-HFR",
+                    "reference_advisory",
+                    "pass" if hfr_ok else "warn",
+                    "Encounter Facility HFR Identifier",
+                    "Encounter.serviceProvider.identifier",
+                    "Encounter.serviceProvider carries an HFR facility identifier."
+                    if hfr_ok
+                    else "Encounter.serviceProvider.identifier is missing; Nigerian facility reporting recommends attaching the HFR facility code.",
+                )
+            )
+
     summary = {
         "pass": sum(1 for c in checks if c["status"] == "pass"),
         "warn": sum(1 for c in checks if c["status"] == "warn"),

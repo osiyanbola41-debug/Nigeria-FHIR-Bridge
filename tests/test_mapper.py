@@ -11,6 +11,7 @@ from app.normalizers import (
     normalize_gender,
     normalize_nigerian_phone,
     normalize_nigerian_phone_with_diagnostics,
+    normalize_nigerian_state,
     parse_legacy_date,
 )
 from app.schemas import LegacyEncounterRecord, LegacyPatientRecord
@@ -167,6 +168,24 @@ def test_invalid_and_future_dates_rejected(bad_date: str) -> None:
 )
 def test_gender_normalization(raw_gender: str, expected: str) -> None:
     assert normalize_gender(raw_gender) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw_state", "expected_state", "expect_warning"),
+    [
+        ("Lagos State", "Lagos", False),
+        ("fct", "FCT Abuja", False),
+        ("Abuja", "FCT Abuja", False),
+        ("Nassarawa", "Nasarawa", False),
+        ("Lagoss", "Lagoss", True),
+    ],
+)
+def test_nigerian_state_normalization_and_advisory(
+    raw_state: str, expected_state: str, expect_warning: bool
+) -> None:
+    res = normalize_nigerian_state(raw_state)
+    assert res.value == expected_state
+    assert bool(res.warnings) is expect_warning
 
 
 def test_patient_mapping_base_r4_omits_unverified_meta_profile_by_default() -> None:

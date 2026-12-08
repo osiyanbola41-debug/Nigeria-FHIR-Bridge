@@ -12,6 +12,7 @@ from app.normalizers import (
     normalize_icd10,
     normalize_loinc,
     normalize_nigerian_phone_with_diagnostics,
+    normalize_nigerian_state,
     normalize_nin,
     parse_encounter_datetime,
     parse_legacy_date,
@@ -199,13 +200,18 @@ class LegacyPatientRecord(BaseModel):
 
     _normalization_warnings: List[str] = PrivateAttr(default_factory=list)
 
-    @field_validator("facility_code", "hospital_patient_id", "surname", "other_names", "address_line", "lga", "state")
+    @field_validator("facility_code", "hospital_patient_id", "surname", "other_names", "address_line", "lga")
     @classmethod
     def strip_non_empty(cls, value: str) -> str:
         cleaned = " ".join(str(value).strip().split())
         if not cleaned:
             raise ValueError("Field cannot be blank or whitespace only.")
         return cleaned
+
+    @field_validator("state")
+    @classmethod
+    def validate_state(cls, value: str) -> str:
+        return str(normalize_nigerian_state(value).value or value)
 
     @field_validator("nin")
     @classmethod
@@ -228,14 +234,15 @@ class LegacyPatientRecord(BaseModel):
         return normalize_nigerian_phone_with_diagnostics(value).value
 
     def model_post_init(self, __context: Any) -> None:
-        # Capture non-blocking phone warnings without breaking Pydantic validation
+        # Capture non-blocking phone & state warnings without breaking Pydantic validation
+        warnings_list: List[str] = []
         if self.phone_number is None:
-            self._normalization_warnings = [
-                "phone_number omitted; Patient.telecom was left empty."
-            ]
+            warnings_list.append("phone_number omitted; Patient.telecom was left empty.")
         else:
-            diag = normalize_nigerian_phone_with_diagnostics(self.phone_number)
-            self._normalization_warnings = list(diag.warnings)
+            warnings_list.extend(normalize_nigerian_phone_with_diagnostics(self.phone_number).warnings)
+
+        warnings_list.extend(normalize_nigerian_state(self.state).warnings)
+        self._normalization_warnings = warnings_list
 
     @property
     def warnings(self) -> List[str]:

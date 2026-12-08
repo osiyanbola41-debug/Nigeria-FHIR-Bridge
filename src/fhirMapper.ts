@@ -304,6 +304,82 @@ export function parseEncounterDatetime(rawDt: string): string {
   return parseLegacyDate(text, true);
 }
 
+export const NIGERIAN_STATES = [
+  "Abia",
+  "Adamawa",
+  "Akwa Ibom",
+  "Anambra",
+  "Bauchi",
+  "Bayelsa",
+  "Benue",
+  "Borno",
+  "Cross River",
+  "Delta",
+  "Ebonyi",
+  "Edo",
+  "Ekiti",
+  "Enugu",
+  "FCT Abuja",
+  "Gombe",
+  "Imo",
+  "Jigawa",
+  "Kaduna",
+  "Kano",
+  "Katsina",
+  "Kebbi",
+  "Kogi",
+  "Kwara",
+  "Lagos",
+  "Nasarawa",
+  "Niger",
+  "Ogun",
+  "Ondo",
+  "Osun",
+  "Oyo",
+  "Plateau",
+  "Rivers",
+  "Sokoto",
+  "Taraba",
+  "Yobe",
+  "Zamfara",
+];
+
+const STATE_CANONICAL_LOOKUP = new Map(NIGERIAN_STATES.map((s) => [s.toLowerCase(), s]));
+const STATE_ALIASES: Record<string, string> = {
+  fct: "FCT Abuja",
+  abuja: "FCT Abuja",
+  "abuja fct": "FCT Abuja",
+  "fct abuja": "FCT Abuja",
+  "fct - abuja": "FCT Abuja",
+  "federal capital territory": "FCT Abuja",
+  nassarawa: "Nasarawa",
+  "akwa-ibom": "Akwa Ibom",
+  "cross-river": "Cross River",
+};
+
+export function normalizeNigerianState(rawState: string): { value: string; warnings: string[] } {
+  const cleaned = rawState.trim().replace(/\s+/g, " ");
+  if (cleaned.length < 2) {
+    throw new Error("state is required.");
+  }
+  const lowered = cleaned.toLowerCase();
+  const base =
+    lowered.endsWith(" state") && lowered.length > 6 ? lowered.slice(0, -6).trim() : lowered;
+  if (STATE_ALIASES[base]) {
+    return { value: STATE_ALIASES[base], warnings: [] };
+  }
+  const canonical = STATE_CANONICAL_LOOKUP.get(base);
+  if (canonical) {
+    return { value: canonical, warnings: [] };
+  }
+  return {
+    value: cleaned,
+    warnings: [
+      `Unrecognized Nigerian state '${cleaned}' retained verbatim; verify spelling against Nigeria 36 states + FCT.`,
+    ],
+  };
+}
+
 export function deterministicUuid(seed: string): string {
   let h1 = 0x811c9dc5;
   let h2 = 0x811c9dc5 ^ 0x9e3779b9;
@@ -353,7 +429,7 @@ export function translateLegacyRecord(
   const otherNames = clean(input.other_names);
   const addressLine = clean(input.address_line);
   const lga = clean(input.lga);
-  const state = clean(input.state);
+  const rawState = clean(input.state);
   const diagnosisText = clean(input.diagnosis_text);
   const visitType = (clean(input.visit_type).toLowerCase() || "outpatient") as VisitType;
 
@@ -363,7 +439,15 @@ export function translateLegacyRecord(
   if (!otherNames) pushError("other_names", "other_names is required.");
   if (addressLine.length < 2) pushError("address_line", "address_line is required.");
   if (lga.length < 2) pushError("lga", "lga is required.");
-  if (state.length < 2) pushError("state", "state is required.");
+  let state = rawState;
+  let stateWarnings: string[] = [];
+  if (rawState.length < 2) {
+    pushError("state", "state is required.");
+  } else {
+    const stateRes = normalizeNigerianState(rawState);
+    state = stateRes.value;
+    stateWarnings = stateRes.warnings;
+  }
   if (diagnosisText.length < 2) pushError("diagnosis_text", "diagnosis_text is required.");
   if (!VISIT_TYPE_MAP[visitType]) {
     pushError(
@@ -428,21 +512,30 @@ export function translateLegacyRecord(
 
   const v = input.vitals;
   if (v) {
-    if (v.systolic_bp != null && (v.systolic_bp < 40 || v.systolic_bp > 320)) {
-      pushError("vitals.systolic_bp", "systolic_bp must be between 40 and 320 mmHg.");
-    }
-    if (v.diastolic_bp != null && (v.diastolic_bp < 20 || v.diastolic_bp > 200)) {
-      pushError("vitals.diastolic_bp", "diastolic_bp must be between 20 and 200 mmHg.");
-    }
-    if (v.temperature_c != null && (v.temperature_c < 30 || v.temperature_c > 45)) {
-      pushError("vitals.temperature_c", "temperature_c must be between 30.0 and 45.0 °C.");
-    }
-    if (v.weight_kg != null && (v.weight_kg <= 0.5 || v.weight_kg > 350)) {
-      pushError("vitals.weight_kg", "weight_kg must be between 0.5 and 350.0 kg.");
-    }
-    if (v.muac_cm != null && (v.muac_cm < 5 || v.muac_cm > 60)) {
-      pushError("vitals.muac_cm", "muac_cm must be between 5.0 and 60.0 cm.");
-    }
+    const checkVitalRange = (
+      val: unknown,
+      field: string,
+      min: number,
+      max: number,
+      unit: string,
+      exclusiveMin = false
+    ) => {
+      if (val == null) return;
+      const num = typeof val === "number" ? val : Number(String(val).trim());
+      if (
+        Number.isNaN(num) ||
+        !Number.isFinite(num) ||
+        (exclusiveMin ? num <= min : num < min) ||
+        num > max
+      ) {
+        pushError(`vitals.${field}`, `${field} must be a valid number between ${min} and ${max} ${unit}.`);
+      }
+    };
+    checkVitalRange(v.systolic_bp, "systolic_bp", 40, 320, "mmHg");
+    checkVitalRange(v.diastolic_bp, "diastolic_bp", 20, 200, "mmHg");
+    checkVitalRange(v.temperature_c, "temperature_c", 30.0, 45.0, "°C");
+    checkVitalRange(v.weight_kg, "weight_kg", 0.5, 350.0, "kg", true);
+    checkVitalRange(v.muac_cm, "muac_cm", 5.0, 60.0, "cm");
   }
 
   const labResults = input.lab_results ?? [];
@@ -1081,7 +1174,7 @@ export function translateLegacyRecord(
     ok: true,
     errors: [],
     fieldErrors: [],
-    warnings: phoneWarnings,
+    warnings: [...phoneWarnings, ...stateWarnings],
     checks,
     patientResource,
     bundleResource,

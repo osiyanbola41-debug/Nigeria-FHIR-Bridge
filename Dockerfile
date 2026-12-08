@@ -13,6 +13,7 @@ RUN pip install --upgrade pip && pip install -r requirements.txt
 
 COPY app ./app
 COPY static ./static
+COPY tests ./tests
 
 RUN chown -R appuser:appgroup /app
 USER appuser
