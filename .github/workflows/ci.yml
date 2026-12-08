@@ -1,0 +1,81 @@
+name: CI & HAPI FHIR R4 Integration Tests
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  pytest-and-hapi-sync:
+    runs-on: ubuntu-latest
+
+    services:
+      hapi-fhir:
+        image: hapiproject/hapi:latest
+        ports:
+          - 8080:8080
+        env:
+          hapi.fhir.fhir_version: R4
+          hapi.fhir.allow_external_references: "true"
+          hapi.fhir.reuse_cached_search_results_millis: "-1"
+        options: >-
+          --health-cmd "wget -q --spider http://localhost:8080/fhir/metadata || exit 1"
+          --health-interval 15s
+          --health-timeout 10s
+          --health-retries 12
+          --health-start-period 45s
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Run unit & FastAPI pytest suite
+        run: pytest -v
+
+      - name: Generate 37-state + FCT synthetic dataset check
+        run: |
+          python -m app.generate_synthetic --count 37 --anonymize --output /tmp/ng_synthetic.json
+          python -c "import json; d = json.load(open('/tmp/ng_synthetic.json')); assert len(d) == 37"
+
+      - name: Live HAPI FHIR R4 transaction bundle sync test
+        env:
+          FHIR_BASE_URL: http://localhost:8080/fhir
+          ALLOW_EXTERNAL_SYNC: "true"
+        run: |
+          python -c "
+          from fastapi.testclient import TestClient
+          from app.main import app
+          client = TestClient(app)
+          payload = {
+              'facility_code': 'NG-LA-HFR-00412',
+              'hospital_patient_id': 'CI/2026/0001',
+              'nin': '28491038471',
+              'surname': 'Adebayo',
+              'other_names': 'Chinedu',
+              'gender': 'M',
+              'date_of_birth': '14/08/1988',
+              'phone_number': '08031234567',
+              'address_line': '14 Bode Thomas St',
+              'lga': 'Surulere',
+              'state': 'Lagos',
+              'encounter_date': '2026-10-15',
+              'visit_type': 'outpatient',
+              'diagnosis_text': 'Malaria',
+              'icd10_code': 'B50.9'
+          }
+          res = client.post('/api/v1/sync/bundle', json=payload)
+          assert res.status_code == 200, res.text
+          assert res.json()['synced'] is True
+          print('HAPI FHIR R4 transaction sync passed!')
+          "

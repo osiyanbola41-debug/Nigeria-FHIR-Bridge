@@ -92,6 +92,7 @@
       background: var(--bg-surface);
       color: var(--text-primary);
       cursor: pointer;
+      text-decoration: none;
       white-space: nowrap;
     }
     .btn:hover:not(:disabled) { background: var(--bg-subtle); }
@@ -126,6 +127,7 @@
       color: var(--text-primary);
       background: var(--bg-surface);
     }
+    input[type="checkbox"] { width: auto; height: auto; }
     input, select { height: 36px; }
     .segmented { display: inline-flex; background: var(--bg-subtle); padding: 3px; border-radius: 7px; gap: 2px; }
     .segmented button { border: none; background: transparent; padding: 6px 11px; font-size: 12px; font-weight: 600; color: var(--text-secondary); border-radius: 5px; cursor: pointer; white-space: nowrap; }
@@ -139,7 +141,8 @@
     .notice-box { padding: 10px 12px; border-radius: 6px; border: 1px solid var(--warn-border); background: var(--warn-bg); color: var(--warn-text); font-size: 12px; margin-top: 12px; }
     .error-box { padding: 12px 14px; border-radius: 6px; border: 1px solid var(--danger-border); background: var(--danger-bg); color: var(--danger-text); font-size: 12px; margin-bottom: 12px; }
     .json-viewer { background: var(--code-bg); color: var(--code-text); border-radius: 8px; padding: 16px; font-size: 12px; line-height: 1.55; overflow: auto; max-height: 520px; margin: 0; white-space: pre; }
-    .action-bar { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; align-items: center; }
+    .action-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; align-items: center; }
+    .toolbar-row { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between; padding: 10px 20px; background: var(--bg-subtle); border-bottom: 1px solid var(--border-hairline); font-size: 12px; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th, td { padding: 10px 14px; border-bottom: 1px solid var(--border-hairline); text-align: left; }
     th { background: var(--bg-subtle); font-size: 12px; color: var(--text-secondary); }
@@ -150,8 +153,10 @@
     <a href="/" class="brand">Nigeria FHIR Bridge</a>
     <nav class="topnav">
       <button type="button" class="active" data-nav="translator">Translator</button>
-      <button type="button" data-nav="batch">Batch & Mapper</button>
-      <button type="button" data-nav="validator">FHIR Validator</button>
+      <button type="button" data-nav="batch">Batch &amp; Mapper</button>
+      <button type="button" data-nav="outbox">Outbox &amp; Audit</button>
+      <button type="button" data-nav="validator">Validator</button>
+      <a href="/api/v1/export/standalone-zip" download>Export ZIP</a>
       <a href="/docs" target="_blank" rel="noopener">OpenAPI Docs</a>
     </nav>
     <button type="button" class="btn btn-primary" id="btnLoadSample">Load Full Clinical Sample</button>
@@ -164,7 +169,7 @@
         <div>
           <h1>Legacy EMR to HL7 FHIR R4 Translator</h1>
           <div class="meta-line">
-            <span>Base HL7 FHIR R4</span><span>·</span>
+            <span>NDPA 2023 &amp; GAID 2025</span><span>·</span>
             <span>Reference Target: digitalhealth-gov-ng/Nigeria-Core</span><span>·</span>
             <span id="serverTargetText">Sandbox Target: https://hapi.fhir.org/baseR4</span>
           </div>
@@ -181,18 +186,28 @@
           <div class="panel-header">
             <div>
               <h2 class="panel-title">01. Legacy Clinical Record Input</h2>
-              <div class="panel-subtitle">Slash dates follow Nigerian day-first order (DD/MM/YYYY) · Phone & NIN optional</div>
+              <div class="panel-subtitle">Slash dates follow Nigerian day-first order (DD/MM/YYYY) · Phone &amp; NIN optional</div>
             </div>
-            <button type="button" class="btn" id="btnTranslateNow">Translate Now</button>
+            <div style="display:flex;gap:8px;">
+              <button type="button" class="btn" id="btnHfrLookup">HFR Search</button>
+              <button type="button" class="btn btn-primary" id="btnTranslateNow">Translate Now</button>
+            </div>
+          </div>
+          <div id="hfrPanel" class="hidden" style="padding:14px 20px;border-bottom:1px solid var(--border-hairline);background:var(--bg-subtle);">
+            <div style="display:flex;gap:8px;margin-bottom:8px;">
+              <input type="text" id="hfrQueryInput" placeholder="Search Nigerian facility name, LGA, state, or HFR code..." />
+              <button type="button" class="btn" id="btnRunHfr">Search HFR</button>
+            </div>
+            <div id="hfrResults" style="font-size:12px;"></div>
           </div>
           <form class="panel-body" id="emrForm">
-            <div class="section-divider">Facility & Patient Identifiers</div>
+            <div class="section-divider">Facility &amp; Patient Identifiers</div>
             <div class="form-grid">
               <label class="field">HFR Facility Code<input type="text" name="facility_code" required /></label>
               <label class="field">Hospital Folder ID<input type="text" name="hospital_patient_id" required /></label>
               <label class="field col-span-2">NIN (Optional 11 digits)<input type="text" name="nin" /></label>
             </div>
-            <div class="section-divider">Demographics & Contact</div>
+            <div class="section-divider">Demographics &amp; Contact</div>
             <div class="form-grid">
               <label class="field">Surname<input type="text" name="surname" required /></label>
               <label class="field">Other Names<input type="text" name="other_names" required /></label>
@@ -206,7 +221,7 @@
               <label class="field">LGA<input type="text" name="lga" required /></label>
               <label class="field">State<input type="text" name="state" required /></label>
             </div>
-            <div class="section-divider">Encounter & Diagnosis</div>
+            <div class="section-divider">Encounter &amp; Diagnosis</div>
             <div class="form-grid">
               <label class="field">Encounter Date<input type="text" name="encounter_date" required /></label>
               <label class="field">Visit Type
@@ -231,9 +246,9 @@
                 </div>
               </label>
             </div>
-            <div class="section-divider">Extended Clinical Arrays (JSON)</div>
-            <label class="field">Lab Results / Immunizations / Medications JSON
-              <textarea id="extendedJson" rows="6" class="mono" style="font-size:11px;"></textarea>
+            <div class="section-divider">Extended Clinical Arrays, NHIA, Referral &amp; NDPA Consent (JSON)</div>
+            <label class="field">Labs / Immunizations / Medications / Allergies / NHIA / Referral / Consent
+              <textarea id="extendedJson" rows="8" class="mono" style="font-size:11px;"></textarea>
             </label>
           </form>
         </section>
@@ -241,8 +256,8 @@
         <section class="panel">
           <div class="panel-header">
             <div>
-              <h2 class="panel-title">02. Validated HL7 FHIR R4 Output & Snippets</h2>
-              <div class="panel-subtitle">Standard Base FHIR R4 (Meta.profile omitted unless configured)</div>
+              <h2 class="panel-title">02. Validated HL7 FHIR R4 Output &amp; Snippets</h2>
+              <div class="panel-subtitle">Deterministic R4 Bundle, IPS Summary export &amp; SQLite offline outbox</div>
             </div>
             <div class="segmented">
               <button type="button" class="active" data-out="bundle">Bundle</button>
@@ -251,16 +266,32 @@
               <button type="button" data-out="node">Node.js</button>
             </div>
           </div>
+          <div class="toolbar-row">
+            <label style="display:flex;align-items:center;gap:8px;font-weight:600;">
+              <span>Profile Preset:</span>
+              <select id="profilePresetSelect" style="width:auto;height:30px;padding:2px 8px;font-size:12px;">
+                <option value="base_r4">Base HL7 FHIR R4 (Default)</option>
+                <option value="nphcda_immunization_ig">NPHCDA-ImmunizationIG (WHO SMART)</option>
+                <option value="nigeria_core_experimental">Nigeria-Core CI 0.0.0 (Experimental)</option>
+              </select>
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-weight:600;cursor:pointer;">
+              <input type="checkbox" id="anonymizeToggle" />
+              <span>NDPA De-Identify (anonymize=true)</span>
+            </label>
+          </div>
           <div class="panel-body">
             <div class="checks-grid" id="checksGrid"></div>
             <pre class="json-viewer" id="jsonViewer">{}</pre>
             <div class="action-bar">
               <button type="button" class="btn" id="btnCopyOutput">Copy Output</button>
               <button type="button" class="btn" id="btnDownloadBundle">Download Bundle (.json)</button>
+              <button type="button" class="btn" id="btnExportIps">Download IPS Summary</button>
+              <button type="button" class="btn" id="btnQueueOffline">Queue Offline (Outbox)</button>
               <button type="button" class="btn btn-primary" id="btnPushSandbox">Test Push to Sandbox</button>
             </div>
             <div class="notice-box" id="sandboxNotice">
-              <strong>Sandbox Privacy Notice:</strong> External test pushes send data to the configured FHIR server (default: public HAPI FHIR R4 sandbox). Use synthetic Nigerian placeholder records only—never submit real patient data to a public sandbox.
+              <strong>Sandbox Privacy Notice:</strong> External test pushes send data to the configured FHIR server (default: public HAPI FHIR R4 sandbox). Use synthetic Nigerian placeholder records only or enable NDPA De-Identify before testing.
             </div>
             <div id="syncStatus" style="margin-top:12px;font-size:12px;"></div>
           </div>
@@ -272,36 +303,66 @@
     <section id="view-batch" class="hidden">
       <div class="intro-row">
         <div>
-          <h1>Batch CSV Converter & Custom EMR Column Mapper</h1>
-          <div class="meta-line"><span>Upfront column_mapping validation (max 500 rows) + isolated per-row diagnostics</span></div>
+          <h1>Batch CSV Converter &amp; Curated EMR Presets</h1>
+          <div class="meta-line"><span>One-click OpenMRS, SORMAS &amp; NHMIS/DHIS2 presets + DHIS2/IDSR rollups</span></div>
         </div>
-        <button type="button" class="btn btn-primary" id="btnRunBatch">Convert Batch CSV</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn" data-curated="openmrs">OpenMRS Preset</button>
+          <button type="button" class="btn" data-curated="sormas">SORMAS IDSR Preset</button>
+          <button type="button" class="btn" data-curated="nhmis_dhis2">NHMIS / DHIS2 Preset</button>
+          <button type="button" class="btn btn-primary" id="btnRunBatch">Convert Batch CSV</button>
+        </div>
       </div>
       <div class="workspace-grid">
         <div class="panel">
           <div class="panel-header"><h2 class="panel-title">Legacy Hospital CSV Input</h2></div>
           <div class="panel-body">
             <textarea id="csvInput" rows="10" class="mono" style="font-size:11px;"></textarea>
-            <div class="section-divider">Custom Column Mapping JSON (Legacy Header -> Bridge Field)</div>
-            <textarea id="mappingInput" rows="6" class="mono" style="font-size:11px;"></textarea>
+            <div class="section-divider">Custom Column Mapping JSON (Legacy Header -&gt; Bridge Field)</div>
+            <textarea id="mappingInput" rows="7" class="mono" style="font-size:11px;"></textarea>
           </div>
         </div>
         <div class="panel">
           <div class="panel-header">
-            <h2 class="panel-title">Batch Translation Results</h2>
+            <h2 class="panel-title">Batch Translation &amp; DHIS2 Rollup</h2>
             <button type="button" class="btn" id="btnDownloadBatch" disabled>Download Valid Bundles (.json)</button>
           </div>
-          <div class="panel-body" id="batchResults">Run conversion to inspect row-level status, errors, warnings, and generated FHIR Bundles.</div>
+          <div class="panel-body" id="batchResults">Run conversion to inspect row-level diagnostics, DHIS2/IDSR indicators, and generated FHIR Bundles.</div>
         </div>
       </div>
     </section>
 
-    <!-- TAB 3: TWO-TIER FHIR VALIDATOR -->
+    <!-- TAB 3: OFFLINE OUTBOX & NDPA AUDIT LOG -->
+    <section id="view-outbox" class="hidden">
+      <div class="intro-row">
+        <div>
+          <h1>Offline Store-and-Forward Outbox &amp; NDPA Audit Ledger</h1>
+          <div class="meta-line"><span>SQLite persistence queue with exponential backoff retries &amp; FHIR AuditEvent trail</span></div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn" id="btnRefreshOutbox">Refresh</button>
+          <button type="button" class="btn" id="btnPurgeDispatched">Purge Dispatched</button>
+          <button type="button" class="btn btn-primary" id="btnRetryOutbox">Process Due Retries</button>
+        </div>
+      </div>
+      <div class="workspace-grid">
+        <div class="panel">
+          <div class="panel-header"><h2 class="panel-title">Queued FHIR Bundles</h2></div>
+          <div class="panel-body" id="outboxTableContainer">Loading outbox queue...</div>
+        </div>
+        <div class="panel">
+          <div class="panel-header"><h2 class="panel-title">NDPA 2023 AuditEvent Log (72h Breach Watch)</h2></div>
+          <div class="panel-body" id="auditTableContainer">Loading audit events...</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: TWO-TIER FHIR VALIDATOR -->
     <section id="view-validator" class="hidden">
       <div class="intro-row">
         <div>
-          <h1>HL7 FHIR R4 & Nigeria-Core Reference Validator</h1>
-          <div class="meta-line"><span>Separates Base FHIR R4 structural validation from optional digitalhealth-gov-ng/Nigeria-Core advisories</span></div>
+          <h1>HL7 FHIR R4, IPS &amp; Nigerian Profile Validator</h1>
+          <div class="meta-line"><span>Separates Base FHIR R4 checks from IPS, NPHCDA-ImmunizationIG, NHIA &amp; NDPA advisories</span></div>
         </div>
         <div style="display:flex;gap:8px;">
           <button type="button" class="btn" id="btnUseCurrentBundle">Load Current Bundle</button>
@@ -335,7 +396,11 @@
         extended: {
           lab_results: [{ test_name: "Malaria RDT (Pf)", loinc_code: "70569-9", value: "Positive", interpretation: "Positive" }],
           immunizations: [],
-          medications: [{ medication_name: "Artemether-Lumefantrine 20/120mg", dosage_text: "4 tablets twice daily after meals for 3 days", route: "Oral", frequency: "BID", duration_days: 3 }]
+          medications: [{ medication_name: "Artemether-Lumefantrine 20/120mg", dosage_text: "4 tablets twice daily after meals for 3 days", route: "Oral", frequency: "BID", duration_days: 3 }],
+          allergies: [{ substance: "Sulfadoxine-Pyrimethamine", criticality: "high", reaction: "Urticaria" }],
+          nhia_coverage: { enrollee_id: "NHIA-LA-884210", scheme_name: "NHIA Formal Sector Social Health Insurance" },
+          referral: null,
+          consent: { status: "active", purpose: "TREAT", guardian_name: null }
         }
       },
       kano: {
@@ -344,11 +409,15 @@
         phone_number: "0708-555-0192", address_line: "22 Zoo Road", lga: "Tarauni", state: "Kano",
         encounter_date: "2026-10-15", visit_type: "outpatient",
         diagnosis_text: "Routine childhood immunization encounter", icd10_code: "Z23",
-        systolic_bp: "", diastolic_bp: "", temperature_c: "36.8", weight_kg: "9.4", muac_cm: "13.2",
+        systolic_bp: "", diastolic_bp: "", temperature_c: "36.8", weight_kg: "9.4", muac_cm: "12.1",
         extended: {
           lab_results: [],
           immunizations: [{ vaccine_name: "Pentavalent (DTP-HepB-Hib)", vaccine_code: "198", dose_number: 3, lot_number: "NG-EPI-26B" }],
-          medications: []
+          medications: [],
+          allergies: [],
+          nhia_coverage: null,
+          referral: { target_facility_name: "AKTH Pediatric Nutrition Clinic", target_hfr_code: "NG-KN-HFR-00002", reason: "MUAC 12.1 cm follow-up", priority: "urgent" },
+          consent: { status: "active", purpose: "TREAT", guardian_name: "Hauwa Ibrahim" }
         }
       },
       abuja: {
@@ -361,7 +430,11 @@
         extended: {
           lab_results: [{ test_name: "Fasting Blood Glucose", loinc_code: "1558-6", value: "108", unit: "mg/dL", interpretation: "Normal" }],
           immunizations: [],
-          medications: [{ medication_name: "Amlodipine 10mg Tablet", dosage_text: "1 tablet once daily", route: "Oral", frequency: "OD", duration_days: 30 }]
+          medications: [{ medication_name: "Amlodipine 10mg Tablet", dosage_text: "1 tablet once daily", route: "Oral", frequency: "OD", duration_days: 30 }],
+          allergies: [],
+          nhia_coverage: { enrollee_id: "NHIA-FC-440192", scheme_name: "NHIA Public Sector Scheme" },
+          referral: null,
+          consent: { status: "active", purpose: "HRES", guardian_name: null }
         }
       }
     };
@@ -370,10 +443,13 @@
     const extendedEl = document.getElementById("extendedJson");
     const jsonViewer = document.getElementById("jsonViewer");
     const checksGrid = document.getElementById("checksGrid");
+    const profilePresetEl = document.getElementById("profilePresetSelect");
+    const anonymizeEl = document.getElementById("anonymizeToggle");
     let currentView = "bundle";
     let latestBundle = null;
     let latestPayload = null;
     let latestBatchBundles = [];
+    let curatedPresetsMap = {};
 
     function escapeHtml(value) {
       return String(value ?? "")
@@ -384,14 +460,23 @@
         .replace(/'/g, "&#39;");
     }
 
+    function getQuerySuffix() {
+      const p = new URLSearchParams();
+      if (profilePresetEl.value !== "base_r4") p.set("profile_preset", profilePresetEl.value);
+      if (anonymizeEl.checked) p.set("anonymize", "true");
+      const s = p.toString();
+      return s ? `?${s}` : "";
+    }
+
     document.querySelectorAll("[data-nav]").forEach((btn) => {
       btn.addEventListener("click", () => {
         document.querySelectorAll("[data-nav]").forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
         const target = btn.dataset.nav;
-        ["translator", "batch", "validator"].forEach((id) => {
+        ["translator", "batch", "outbox", "validator"].forEach((id) => {
           document.getElementById(`view-${id}`).classList.toggle("hidden", id !== target);
         });
+        if (target === "outbox") refreshOutbox();
       });
     });
 
@@ -417,8 +502,12 @@
         obj.lab_results = ext.lab_results || [];
         obj.immunizations = ext.immunizations || [];
         obj.medications = ext.medications || [];
+        obj.allergies = ext.allergies || [];
+        obj.nhia_coverage = ext.nhia_coverage || null;
+        obj.referral = ext.referral || null;
+        obj.consent = ext.consent || null;
       } catch {
-        obj.lab_results = []; obj.immunizations = []; obj.medications = [];
+        obj.lab_results = []; obj.immunizations = []; obj.medications = []; obj.allergies = [];
       }
       return obj;
     }
@@ -435,14 +524,16 @@
     }
 
     function renderOutput() {
+      const qs = getQuerySuffix();
+      const url = `${location.origin}/api/v1/translate/bundle${qs}`;
       if (currentView === "bundle") {
         jsonViewer.textContent = JSON.stringify(latestBundle || {}, null, 2);
       } else if (currentView === "curl") {
-        jsonViewer.textContent = `curl -s -X POST "${location.origin}/api/v1/translate/bundle" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify(latestPayload, null, 2)}'`;
+        jsonViewer.textContent = `curl -s -X POST "${url}" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify(latestPayload, null, 2)}'`;
       } else if (currentView === "python") {
-        jsonViewer.textContent = `import httpx\n\npayload = ${JSON.stringify(latestPayload, null, 2).replace(/\bnull\b/g, "None").replace(/\btrue\b/g, "True").replace(/\bfalse\b/g, "False")}\n\nresp = httpx.post("${location.origin}/api/v1/translate/bundle", json=payload, timeout=15.0)\nresp.raise_for_status()\nprint(resp.json())`;
+        jsonViewer.textContent = `import httpx\n\npayload = ${JSON.stringify(latestPayload, null, 2).replace(/\bnull\b/g, "None").replace(/\btrue\b/g, "True").replace(/\bfalse\b/g, "False")}\n\nresp = httpx.post("${url}", json=payload, timeout=15.0)\nresp.raise_for_status()\nprint(resp.json())`;
       } else {
-        jsonViewer.textContent = `const res = await fetch("${location.origin}/api/v1/translate/bundle", {\n  method: "POST",\n  headers: { "Content-Type": "application/json" },\n  body: JSON.stringify(${JSON.stringify(latestPayload, null, 2)}),\n});\nconst bundle = await res.json();\nconsole.log(bundle);`;
+        jsonViewer.textContent = `const res = await fetch("${url}", {\n  method: "POST",\n  headers: { "Content-Type": "application/json" },\n  body: JSON.stringify(${JSON.stringify(latestPayload, null, 2)}),\n});\nconst bundle = await res.json();\nconsole.log(bundle);`;
       }
     }
 
@@ -450,7 +541,7 @@
       const payload = buildPayload();
       latestPayload = payload;
       try {
-        const res = await fetch("/api/v1/translate/bundle", {
+        const res = await fetch(`/api/v1/translate/bundle${getQuerySuffix()}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload)
@@ -459,9 +550,9 @@
         if (!res.ok) throw new Error(JSON.stringify(data.detail || data));
         latestBundle = data;
         const types = (data.entry || []).map((e) => escapeHtml(e.resource?.resourceType)).join(", ");
-        const phoneVal = escapeHtml(data.entry?.[0]?.resource?.telecom?.[0]?.value || "Omitted");
+        const phoneVal = escapeHtml(data.entry?.[0]?.resource?.telecom?.[0]?.value || (anonymizeEl.checked ? "Redacted (NDPA)" : "Omitted"));
         checksGrid.innerHTML = `
-          <div class="check-item pass"><strong>PASS · Base FHIR R4 Bundle</strong><br><span class="font-mono">${(data.entry || []).length} resources: ${types}</span></div>
+          <div class="check-item pass"><strong>PASS · ${escapeHtml(profilePresetEl.value)}</strong><br><span class="font-mono">${(data.entry || []).length} resources: ${types}</span></div>
           <div class="check-item pass"><strong>PASS · Normalized Patient</strong><br><span class="font-mono">Phone: ${phoneVal} · DOB ${escapeHtml(data.entry?.[0]?.resource?.birthDate || "")}</span></div>
         `;
         renderOutput();
@@ -473,6 +564,41 @@
     document.querySelectorAll("[data-preset]").forEach((b) => b.addEventListener("click", () => applyPreset(b.dataset.preset)));
     document.getElementById("btnLoadSample").addEventListener("click", () => applyPreset("lagos"));
     document.getElementById("btnTranslateNow").addEventListener("click", translateNow);
+    profilePresetEl.addEventListener("change", translateNow);
+    anonymizeEl.addEventListener("change", translateNow);
+
+    document.getElementById("btnHfrLookup").addEventListener("click", () => {
+      const panel = document.getElementById("hfrPanel");
+      panel.classList.toggle("hidden");
+      if (!panel.classList.contains("hidden")) runHfrSearch();
+    });
+    document.getElementById("btnRunHfr").addEventListener("click", runHfrSearch);
+    async function runHfrSearch() {
+      const q = document.getElementById("hfrQueryInput").value.trim();
+      const box = document.getElementById("hfrResults");
+      try {
+        const res = await fetch(`/api/v1/hfr/facilities${q ? `?query=${encodeURIComponent(q)}` : ""}`);
+        const data = await res.json();
+        box.innerHTML = (data.facilities || []).map((f) => `
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border-hairline);">
+            <span><strong>${escapeHtml(f.facility_name)}</strong> <span class="font-mono">(${escapeHtml(f.facility_code)} · ${escapeHtml(f.lga)}, ${escapeHtml(f.state)})</span></span>
+            <button type="button" class="btn" style="padding:3px 8px;font-size:11px;" data-hfr-code="${escapeHtml(f.facility_code)}" data-hfr-lga="${escapeHtml(f.lga)}" data-hfr-state="${escapeHtml(f.state)}">Apply</button>
+          </div>
+        `).join("") || "No facilities found.";
+        box.querySelectorAll("[data-hfr-code]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            form.elements.namedItem("facility_code").value = btn.dataset.hfrCode;
+            if (btn.dataset.hfrLga) form.elements.namedItem("lga").value = btn.dataset.hfrLga;
+            if (btn.dataset.hfrState) form.elements.namedItem("state").value = btn.dataset.hfrState;
+            document.getElementById("hfrPanel").classList.add("hidden");
+            translateNow();
+          });
+        });
+      } catch (err) {
+        box.textContent = err.message;
+      }
+    }
+
     document.querySelectorAll("[data-out]").forEach((tab) => {
       tab.addEventListener("click", () => {
         document.querySelectorAll("[data-out]").forEach((t) => t.classList.remove("active"));
@@ -490,11 +616,46 @@
       a.download = "nigeria-fhir-bundle.json";
       a.click();
     });
+    document.getElementById("btnExportIps").addEventListener("click", async () => {
+      const el = document.getElementById("syncStatus");
+      try {
+        const res = await fetch(`/api/v1/export/patient-summary${anonymizeEl.checked ? "?anonymize=true" : ""}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(buildPayload())
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Failed IPS export");
+        const blob = new Blob([JSON.stringify(data.ips_bundle, null, 2)], { type: "application/fhir+json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "nigeria-ips-summary.json";
+        a.click();
+        el.innerHTML = `<strong style="color:#047857;">IPS Document Exported</strong> · QR payload ready (${escapeHtml(data.qr_payload?.length || 0)} chars)`;
+      } catch (err) {
+        el.innerHTML = `<strong style="color:#b91c1c;">IPS Error:</strong> ${escapeHtml(err.message)}`;
+      }
+    });
+    document.getElementById("btnQueueOffline").addEventListener("click", async () => {
+      const el = document.getElementById("syncStatus");
+      try {
+        const res = await fetch(`/api/v1/outbox/enqueue${getQuerySuffix()}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(buildPayload())
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || JSON.stringify(data));
+        el.innerHTML = `<strong style="color:#047857;">Queued Offline (${escapeHtml(data.item?.id)})</strong> · Pending in Outbox: ${escapeHtml(data.summary?.pending)}`;
+      } catch (err) {
+        el.innerHTML = `<strong style="color:#b91c1c;">Queue Failed:</strong> ${escapeHtml(err.message)}`;
+      }
+    });
     document.getElementById("btnPushSandbox").addEventListener("click", async () => {
       const el = document.getElementById("syncStatus");
       el.textContent = "Submitting transaction Bundle to FHIR server...";
       try {
-        const res = await fetch("/api/v1/sync/bundle", {
+        const res = await fetch(`/api/v1/sync/bundle${getQuerySuffix()}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(buildPayload())
@@ -510,7 +671,7 @@
     document.getElementById("csvInput").value = [
       "HFR_Code,Folder_No,NIN_No,Last_Name,First_Names,Sex,DOB_DMY,GSM,Street,LGA_Name,State_Name,Visit_Date,Care_Setting,Diagnosis,ICD10,Temp_C,MUAC_cm",
       "NG-LA-HFR-00412,LGH/2026/08419,28491038471,Adebayo,Chinedu Oluwaseun,M,14/08/1988,0803 123 4567,14 Bode Thomas St,Surulere,Lagos,2026-10-14,outpatient,Plasmodium falciparum malaria,B50.9,38.6,",
-      "NG-KN-HFR-00108,AKTH/PED/2026/0314,,Ibrahim,Zainab Sadiq,F,18/03/2025,01123456789,22 Zoo Road,Tarauni,Kano,2026-10-15,outpatient,Routine immunization check,Z23,36.8,13.2",
+      "NG-KN-HFR-00108,AKTH/PED/2026/0314,,Ibrahim,Zainab Sadiq,F,18/03/2025,01123456789,22 Zoo Road,Tarauni,Kano,2026-10-15,outpatient,Routine immunization check,Z23,36.8,11.2",
       "NG-FC-HFR-00019,NHA/2026/09912,12345,Okafor,Emeka John,M,31/02/2024,0803111,10 Garki Road,Abuja Municipal,FCT Abuja,2026-10-15,emergency,Acute chest pain,R07.9,37.2,"
     ].join("\n");
     document.getElementById("mappingInput").value = JSON.stringify({
@@ -521,11 +682,20 @@
       ICD10: "icd10_code", Temp_C: "vitals.temperature_c", MUAC_cm: "vitals.muac_cm"
     }, null, 2);
 
+    document.querySelectorAll("[data-curated]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const preset = curatedPresetsMap[btn.dataset.curated];
+        if (!preset) return;
+        document.getElementById("csvInput").value = preset.sample_csv;
+        document.getElementById("mappingInput").value = JSON.stringify(preset.column_mapping, null, 2);
+      });
+    });
+
     document.getElementById("btnRunBatch").addEventListener("click", async () => {
       const container = document.getElementById("batchResults");
       try {
         const mapping = JSON.parse(document.getElementById("mappingInput").value || "{}");
-        const res = await fetch("/api/v1/translate/csv", {
+        const res = await fetch(`/api/v1/translate/csv${getQuerySuffix()}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ csv_text: document.getElementById("csvInput").value, column_mapping: mapping })
@@ -540,8 +710,12 @@
         }
         latestBatchBundles = (data.results || []).filter((r) => r.status === "ok").map((r) => r.bundle);
         document.getElementById("btnDownloadBatch").disabled = latestBatchBundles.length === 0;
+        const dhis = data.dhis2_idsr_summary || {};
+        const mal = dhis.malaria_confirmed_by_age || {};
+        const muac = dhis.muac_nutrition_screening || {};
         container.innerHTML = `
           <p style="margin-top:0;font-size:13px;"><strong>Total:</strong> ${escapeHtml(data.total)} · <strong style="color:#047857;">Succeeded:</strong> ${escapeHtml(data.succeeded)} · <strong style="color:#b91c1c;">Failed:</strong> ${escapeHtml(data.failed)} · <strong style="color:#b45309;">Warnings:</strong> ${escapeHtml(data.warnings_count)}</p>
+          <div class="check-item pass" style="margin-bottom:12px;"><strong>DHIS2 / IDSR Aggregate Rollup:</strong> Confirmed Malaria=${escapeHtml(mal.total || 0)} (&lt;5y:${escapeHtml(mal.under_5 || 0)}) · MUAC Screened=${escapeHtml(muac.total_screened || 0)} (SAM:${escapeHtml(muac.severe_acute_malnutrition_lt_11_5cm || 0)}) · Referrals=${escapeHtml(dhis.referrals_initiated || 0)}</div>
           <table><thead><tr><th>Row</th><th>Folder ID</th><th>Status / Diagnostics</th><th>Resources</th></tr></thead><tbody>
           ${(data.results || []).map((r) => `<tr><td>${escapeHtml(r.row_index)}</td><td class="font-mono">${escapeHtml(r.hospital_patient_id)}</td><td>${r.status === "ok" ? (r.warnings?.length ? `OK (Warn: ${escapeHtml(r.warnings.join("; "))})` : "OK") : `ERROR (${escapeHtml(r.field || "record")}): ${escapeHtml(r.message)}`}</td><td class="font-mono">${escapeHtml(r.resource_count)}</td></tr>`).join("")}
           </tbody></table>`;
@@ -557,6 +731,37 @@
       a.click();
     });
 
+    async function refreshOutbox() {
+      const outEl = document.getElementById("outboxTableContainer");
+      const audEl = document.getElementById("auditTableContainer");
+      try {
+        const [oRes, aRes] = await Promise.all([fetch("/api/v1/outbox"), fetch("/api/v1/audit/events?limit=30")]);
+        const oData = await oRes.json();
+        const aData = await aRes.json();
+        const sum = oData.summary || {};
+        outEl.innerHTML = `
+          <p style="margin-top:0;font-size:13px;"><strong>Total:</strong> ${escapeHtml(sum.total)} · <strong>Pending:</strong> ${escapeHtml(sum.pending)} · <strong>Retrying:</strong> ${escapeHtml(sum.retrying)} · <strong style="color:#047857;">Dispatched:</strong> ${escapeHtml(sum.dispatched)} · <strong style="color:#b91c1c;">Dead-Letter:</strong> ${escapeHtml(sum.dead_letter)}</p>
+          <table><thead><tr><th>ID</th><th>Patient</th><th>Status</th><th>Attempts</th></tr></thead><tbody>
+          ${(oData.items || []).map((i) => `<tr><td class="font-mono">${escapeHtml(i.id)}</td><td class="font-mono">${escapeHtml(i.hospital_patient_id)}</td><td>${escapeHtml(i.status)}</td><td class="font-mono">${escapeHtml(i.attempts)}/${escapeHtml(i.max_attempts)}</td></tr>`).join("") || "<tr><td colspan='4'>Outbox is empty.</td></tr>"}
+          </tbody></table>`;
+        audEl.innerHTML = `
+          <table><thead><tr><th>Timestamp</th><th>Action</th><th>Reference</th><th>72h Watch</th></tr></thead><tbody>
+          ${(aData.events || []).map((e) => `<tr><td class="font-mono">${escapeHtml(String(e.timestamp || "").slice(0, 19))}</td><td class="font-mono">${escapeHtml(e.action)}</td><td class="font-mono">${escapeHtml(e.resource_ref)}</td><td>${e.ndpa_breach_alert ? "ALERT" : "NORMAL"}</td></tr>`).join("") || "<tr><td colspan='4'>No AuditEvents recorded yet.</td></tr>"}
+          </tbody></table>`;
+      } catch (err) {
+        outEl.innerHTML = `<div class="error-box">${escapeHtml(err.message)}</div>`;
+      }
+    }
+    document.getElementById("btnRefreshOutbox").addEventListener("click", refreshOutbox);
+    document.getElementById("btnRetryOutbox").addEventListener("click", async () => {
+      await fetch("/api/v1/outbox/retry", { method: "POST" });
+      refreshOutbox();
+    });
+    document.getElementById("btnPurgeDispatched").addEventListener("click", async () => {
+      await fetch("/api/v1/outbox/dispatched", { method: "DELETE" });
+      refreshOutbox();
+    });
+
     document.getElementById("btnUseCurrentBundle").addEventListener("click", () => {
       document.getElementById("validatorInput").value = JSON.stringify(latestBundle || {}, null, 2);
     });
@@ -564,7 +769,7 @@
       const outEl = document.getElementById("validatorOutput");
       try {
         const payload = JSON.parse(document.getElementById("validatorInput").value || "{}");
-        const res = await fetch("/api/v1/validate/fhir", {
+        const res = await fetch(`/api/v1/validate/fhir?profile_preset=${encodeURIComponent(profilePresetEl.value)}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload)
@@ -586,6 +791,13 @@
         if (h.fhir_base_url) {
           document.getElementById("serverTargetText").textContent = `${h.environment_mode === "sandbox" ? "Sandbox" : "Target"}: ${h.fhir_base_url}`;
         }
+      })
+      .catch(() => {});
+
+    fetch("/api/v1/presets")
+      .then((r) => r.json())
+      .then((d) => {
+        (d.mapping_presets || []).forEach((p) => { curatedPresetsMap[p.id] = p; });
       })
       .catch(() => {});
 

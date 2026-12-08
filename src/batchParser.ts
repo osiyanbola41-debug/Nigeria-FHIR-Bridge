@@ -1,4 +1,5 @@
 import {
+  computeAgeYears,
   translateLegacyRecord,
   type FieldErrorItem,
   type LegacyEncounterInput,
@@ -33,6 +34,14 @@ export const CANONICAL_FIELDS: CanonicalFieldMeta[] = [
   { key: "vitals.temperature_c", label: "Temperature (°C)", required: false },
   { key: "vitals.weight_kg", label: "Weight (kg)", required: false },
   { key: "vitals.muac_cm", label: "MUAC (cm)", required: false },
+  { key: "nhia_enrollee_id", label: "NHIA Enrollee ID", required: false },
+  { key: "nhia_scheme_name", label: "NHIA Scheme Name", required: false },
+  { key: "referral_target_facility", label: "Referral Target Facility", required: false },
+  { key: "referral_target_hfr_code", label: "Referral Target HFR Code", required: false },
+  { key: "referral_reason", label: "Referral Reason", required: false },
+  { key: "consent_status", label: "NDPA Consent Status", required: false },
+  { key: "consent_purpose", label: "NDPA Consent Purpose", required: false },
+  { key: "consent_guardian_name", label: "Consent Guardian Name (<18)", required: false },
 ];
 
 export const ALLOWED_TARGET_FIELDS = new Set(CANONICAL_FIELDS.map((f) => f.key));
@@ -113,49 +122,93 @@ export function validateColumnMapping(
 const HEADER_ALIASES: Record<string, string> = {
   hfr_code: "facility_code",
   facility_id: "facility_code",
+  facility_hfr_id: "facility_code",
+  reporting_facility_hfr: "facility_code",
+  hfr_facility_code: "facility_code",
   facility_code: "facility_code",
   folder_no: "hospital_patient_id",
   folder_number: "hospital_patient_id",
   patient_id: "hospital_patient_id",
+  patient_identifier: "hospital_patient_id",
+  case_epid_no: "hospital_patient_id",
+  phc_card_no: "hospital_patient_id",
   hospital_patient_id: "hospital_patient_id",
   nin_no: "nin",
+  nin_number: "nin",
+  person_nin: "nin",
+  nimc_nin: "nin",
   nin: "nin",
   last_name: "surname",
+  family_name: "surname",
+  person_lastname: "surname",
+  client_surname: "surname",
   surname: "surname",
   first_names: "other_names",
+  given_name: "other_names",
+  person_firstname: "other_names",
+  client_othernames: "other_names",
   other_names: "other_names",
   sex: "gender",
+  person_sex: "gender",
   gender: "gender",
   dob_dmy: "date_of_birth",
+  dob_ddmmyyyy: "date_of_birth",
+  birthdate: "date_of_birth",
+  person_birthdate: "date_of_birth",
   dob: "date_of_birth",
   date_of_birth: "date_of_birth",
   gsm: "phone_number",
+  phone_no: "phone_number",
+  person_phone: "phone_number",
+  caregiver_gsm: "phone_number",
   mobile: "phone_number",
   phone: "phone_number",
   phone_number: "phone_number",
   street: "address_line",
+  address_1: "address_line",
+  person_street: "address_line",
+  settlement_address: "address_line",
   address: "address_line",
   address_line: "address_line",
   lga_name: "lga",
+  city_village_lga: "lga",
+  district_lga: "lga",
   lga: "lga",
   state_name: "state",
+  state_province: "state",
+  region_state: "state",
   state: "state",
   visit_date: "encounter_date",
+  encounter_datetime: "encounter_date",
+  report_date: "encounter_date",
+  clinic_date: "encounter_date",
   encounter_date: "encounter_date",
   care_setting: "visit_type",
+  service_point: "visit_type",
   visit_type: "visit_type",
   diagnosis: "diagnosis_text",
+  primary_diagnosis: "diagnosis_text",
+  disease_confirmed: "diagnosis_text",
+  provisional_diagnosis: "diagnosis_text",
   diagnosis_text: "diagnosis_text",
   icd10: "icd10_code",
+  icd10_concept: "icd10_code",
+  disease_icd10: "icd10_code",
   icd10_code: "icd10_code",
   systolic: "vitals.systolic_bp",
+  bp_systolic: "vitals.systolic_bp",
   systolic_bp: "vitals.systolic_bp",
   diastolic: "vitals.diastolic_bp",
+  bp_diastolic: "vitals.diastolic_bp",
   diastolic_bp: "vitals.diastolic_bp",
   temp_c: "vitals.temperature_c",
+  body_temp_c: "vitals.temperature_c",
+  temp_celsius: "vitals.temperature_c",
   temperature_c: "vitals.temperature_c",
   weight_kg: "vitals.weight_kg",
   muac_cm: "vitals.muac_cm",
+  nhia_id: "nhia_enrollee_id",
+  nhia_enrollee_id: "nhia_enrollee_id",
 };
 
 export function parseCsvRows(csvText: string): {
@@ -263,6 +316,15 @@ export function applyColumnMapping(
   const phoneVal =
     rawPhone == null || String(rawPhone).trim() === "" ? null : String(rawPhone);
 
+  const nhiaId = String(mapped.nhia_enrollee_id ?? "").trim();
+  const nhiaScheme = String(mapped.nhia_scheme_name ?? "").trim();
+  const refFac = String(mapped.referral_target_facility ?? "").trim();
+  const refHfr = String(mapped.referral_target_hfr_code ?? "").trim();
+  const refReason = String(mapped.referral_reason ?? "").trim();
+  const cStatus = String(mapped.consent_status ?? "").trim();
+  const cPurpose = String(mapped.consent_purpose ?? "").trim();
+  const cGuardian = String(mapped.consent_guardian_name ?? "").trim();
+
   return {
     facility_code: String(mapped.facility_code ?? ""),
     hospital_patient_id: String(mapped.hospital_patient_id ?? ""),
@@ -283,6 +345,28 @@ export function applyColumnMapping(
     lab_results: Array.isArray(mapped.lab_results) ? mapped.lab_results : [],
     immunizations: Array.isArray(mapped.immunizations) ? mapped.immunizations : [],
     medications: Array.isArray(mapped.medications) ? mapped.medications : [],
+    nhia_coverage: nhiaId
+      ? {
+          enrollee_id: nhiaId,
+          scheme_name: nhiaScheme || "NHIA Formal Sector Social Health Insurance",
+        }
+      : (mapped.nhia_coverage as LegacyEncounterInput["nhia_coverage"]) ?? null,
+    referral:
+      refFac && refReason
+        ? {
+            target_facility_name: refFac,
+            target_hfr_code: refHfr || null,
+            reason: refReason,
+          }
+        : (mapped.referral as LegacyEncounterInput["referral"]) ?? null,
+    consent:
+      cStatus || cPurpose || cGuardian
+        ? {
+            status: (cStatus as "active" | "inactive" | "rejected") || "active",
+            purpose: (cPurpose as "TREAT" | "HRES" | "HMARK") || "TREAT",
+            guardian_name: cGuardian || null,
+          }
+        : (mapped.consent as LegacyEncounterInput["consent"]) ?? null,
   };
 }
 
@@ -298,12 +382,91 @@ export interface BatchRowResult {
   bundle: Record<string, unknown> | null;
 }
 
+export interface Dhis2IdsrSummary {
+  malaria_confirmed_by_age: {
+    under_5: number;
+    age_5_17: number;
+    age_18_plus: number;
+    total: number;
+  };
+  muac_nutrition_screening: {
+    total_screened: number;
+    severe_acute_malnutrition_lt_11_5cm: number;
+    moderate_acute_malnutrition_11_5_to_12_4cm: number;
+  };
+  immunization_doses_by_antigen: Record<string, number>;
+  referrals_initiated: number;
+}
+
 export interface BatchTranslationResponse {
   total: number;
   succeeded: number;
   failed: number;
   warnings_count: number;
+  anonymized: boolean;
+  profile_preset: string;
+  dhis2_idsr_summary: Dhis2IdsrSummary;
   results: BatchRowResult[];
+}
+
+export function computeDhis2IdsrSummary(results: BatchRowResult[]): Dhis2IdsrSummary {
+  const malaria = { under_5: 0, age_5_17: 0, age_18_plus: 0, total: 0 };
+  let muacScreened = 0;
+  let muacSam = 0;
+  let muacMam = 0;
+  const immTallies: Record<string, number> = {};
+  let referrals = 0;
+
+  for (const row of results) {
+    if (row.status !== "ok" || !row.bundle) continue;
+    const entries = (row.bundle.entry as Array<{ resource?: Record<string, unknown> }>) ?? [];
+    const patientRes = entries.find((e) => e.resource?.resourceType === "Patient")?.resource;
+    const dob = String(patientRes?.birthDate ?? "1990-01-01");
+    const age = computeAgeYears(dob);
+
+    for (const entry of entries) {
+      const res = entry.resource ?? {};
+      if (res.resourceType === "Condition") {
+        const codeObj = res.code as { coding?: Array<{ code?: string }>; text?: string } | undefined;
+        const icd = String(codeObj?.coding?.[0]?.code ?? "");
+        const txt = String(codeObj?.text ?? "").toLowerCase();
+        if (icd.startsWith("B50") || icd.startsWith("B51") || icd.startsWith("B54") || txt.includes("malaria")) {
+          malaria.total += 1;
+          if (age < 5) malaria.under_5 += 1;
+          else if (age < 18) malaria.age_5_17 += 1;
+          else malaria.age_18_plus += 1;
+        }
+      } else if (res.resourceType === "Observation") {
+        const loinc = String(
+          ((res.code as { coding?: Array<{ code?: string }> } | undefined)?.coding?.[0]?.code) ?? ""
+        );
+        if (loinc === "56072-2") {
+          const val = (res.valueQuantity as { value?: number } | undefined)?.value;
+          if (typeof val === "number") {
+            muacScreened += 1;
+            if (val < 11.5) muacSam += 1;
+            else if (val < 12.5) muacMam += 1;
+          }
+        }
+      } else if (res.resourceType === "Immunization") {
+        const vName = String((res.vaccineCode as { text?: string } | undefined)?.text ?? "Unknown");
+        immTallies[vName] = (immTallies[vName] ?? 0) + 1;
+      } else if (res.resourceType === "ServiceRequest") {
+        referrals += 1;
+      }
+    }
+  }
+
+  return {
+    malaria_confirmed_by_age: malaria,
+    muac_nutrition_screening: {
+      total_screened: muacScreened,
+      severe_acute_malnutrition_lt_11_5cm: muacSam,
+      moderate_acute_malnutrition_11_5_to_12_4cm: muacMam,
+    },
+    immunization_doses_by_antigen: immTallies,
+    referrals_initiated: referrals,
+  };
 }
 
 export function runBatchTranslation(
@@ -317,15 +480,17 @@ export function runBatchTranslation(
     const normalizedInput = applyColumnMapping(rawRow, columnMapping);
     const outcome = translateLegacyRecord(normalizedInput, options);
     const entryList = Array.isArray(outcome.bundleResource?.entry)
-      ? outcome.bundleResource.entry
+      ? (outcome.bundleResource.entry as Array<{ resource?: { identifier?: Array<{ value?: string }> } }>)
       : [];
 
     if (outcome.ok) {
       warnings_count += outcome.warnings.length;
+      const mappedMr = entryList[0]?.resource?.identifier?.slice(-1)[0]?.value;
       return {
         row_index: idx + 1,
         status: "ok",
-        hospital_patient_id: normalizedInput.hospital_patient_id || `Row ${idx + 1}`,
+        hospital_patient_id:
+          (options.anonymize ? mappedMr : normalizedInput.hospital_patient_id) || `Row ${idx + 1}`,
         field: null,
         message: "Translated and validated cleanly.",
         warnings: outcome.warnings,
@@ -359,6 +524,9 @@ export function runBatchTranslation(
     succeeded,
     failed: results.length - succeeded,
     warnings_count,
+    anonymized: Boolean(options.anonymize),
+    profile_preset: options.profilePreset ?? "base_r4",
+    dhis2_idsr_summary: computeDhis2IdsrSummary(results),
     results,
   };
 }

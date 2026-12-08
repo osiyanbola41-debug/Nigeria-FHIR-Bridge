@@ -11,6 +11,7 @@ from app.normalizers import (
     normalize_gender,
     normalize_icd10,
     normalize_loinc,
+    normalize_nhia_id,
     normalize_nigerian_phone_with_diagnostics,
     normalize_nigerian_state,
     normalize_nin,
@@ -48,6 +49,14 @@ ALLOWED_TARGET_FIELDS = {
     "vitals.temperature_c",
     "vitals.weight_kg",
     "vitals.muac_cm",
+    "nhia_enrollee_id",
+    "nhia_scheme_name",
+    "referral_target_facility",
+    "referral_target_hfr_code",
+    "referral_reason",
+    "consent_status",
+    "consent_purpose",
+    "consent_guardian_name",
 }
 
 REQUIRED_MAPPED_FIELDS = {
@@ -183,6 +192,51 @@ class MedicationInput(BaseModel):
     duration_days: Optional[int] = Field(default=None, ge=1, le=365, examples=[3])
 
 
+class AllergyInput(BaseModel):
+    """Optional patient allergy/intolerance entry for IPS & clinical safety checks."""
+
+    substance: str = Field(..., min_length=2, max_length=150, examples=["Penicillin"])
+    criticality: Optional[str] = Field(default="high", examples=["high", "low", "unable-to-assess"])
+    reaction: Optional[str] = Field(default=None, max_length=200, examples=["Urticaria / rash"])
+
+
+class NhiaCoverageInput(BaseModel):
+    """Optional NHIA health insurance enrolment mapped to FHIR Coverage."""
+
+    enrollee_id: str = Field(..., min_length=5, max_length=32, examples=["NHIA-LA-2026-88412"])
+    scheme_name: str = Field(default="NHIA Formal Sector Social Health Insurance", max_length=150)
+    plan_code: Optional[str] = Field(default="NHIA-GIFSHIP", max_length=64)
+    payor_name: Optional[str] = Field(default="National Health Insurance Authority (NHIA)", max_length=150)
+    status: str = Field(default="active", examples=["active", "cancelled", "draft"])
+
+    @field_validator("enrollee_id")
+    @classmethod
+    def validate_enrollee(cls, value: str) -> str:
+        norm = normalize_nhia_id(value)
+        if not norm:
+            raise ValueError("NHIA enrollee_id cannot be empty.")
+        return norm
+
+
+class ReferralInput(BaseModel):
+    """Optional upward referral request mapped to FHIR ServiceRequest."""
+
+    target_facility_name: str = Field(..., min_length=2, max_length=180, examples=["Lagos University Teaching Hospital (LUTH)"])
+    target_hfr_code: Optional[str] = Field(default=None, max_length=64, examples=["NG-LA-HFR-00001"])
+    reason: str = Field(..., min_length=2, max_length=300, examples=["Severe malaria requiring inpatient specialist review"])
+    priority: str = Field(default="urgent", examples=["routine", "urgent", "asap", "stat"])
+
+
+class ConsentInput(BaseModel):
+    """NDPA 2023 & GAID 2025 Article 18 explicit withdrawable privacy consent."""
+
+    status: str = Field(default="active", examples=["active", "inactive", "rejected"])
+    purpose: str = Field(default="TREAT", examples=["TREAT", "HRES", "HMARK"])
+    guardian_name: Optional[str] = Field(default=None, max_length=120)
+    guardian_relationship: Optional[str] = Field(default=None, max_length=60)
+    timestamp: Optional[str] = Field(default=None)
+
+
 class LegacyPatientRecord(BaseModel):
     """Legacy Nigerian clinic/EMR patient demographic record."""
 
@@ -234,7 +288,6 @@ class LegacyPatientRecord(BaseModel):
         return normalize_nigerian_phone_with_diagnostics(value).value
 
     def model_post_init(self, __context: Any) -> None:
-        # Capture non-blocking phone & state warnings without breaking Pydantic validation
         warnings_list: List[str] = []
         if self.phone_number is None:
             warnings_list.append("phone_number omitted; Patient.telecom was left empty.")
@@ -251,7 +304,7 @@ class LegacyPatientRecord(BaseModel):
 
 
 class LegacyEncounterRecord(LegacyPatientRecord):
-    """Legacy Nigerian clinic visit combining patient, encounter, diagnosis, vitals, labs, vaccines, and meds."""
+    """Legacy Nigerian clinic visit combining patient, encounter, diagnosis, vitals, labs, vaccines, meds, NHIA, referral, and consent."""
 
     encounter_date: str = Field(..., examples=["2026-10-14"])
     visit_type: VisitType = Field(..., examples=["outpatient"])
@@ -261,6 +314,10 @@ class LegacyEncounterRecord(LegacyPatientRecord):
     lab_results: List[LabResultInput] = Field(default_factory=list)
     immunizations: List[ImmunizationInput] = Field(default_factory=list)
     medications: List[MedicationInput] = Field(default_factory=list)
+    allergies: List[AllergyInput] = Field(default_factory=list)
+    nhia_coverage: Optional[NhiaCoverageInput] = Field(default=None)
+    referral: Optional[ReferralInput] = Field(default=None)
+    consent: Optional[ConsentInput] = Field(default=None)
 
     @field_validator("visit_type", mode="before")
     @classmethod
@@ -327,5 +384,33 @@ def apply_column_mapping(
             mapped["vitals"] = cleaned_vitals
         else:
             mapped.pop("vitals", None)
+
+    nhia_id = str(mapped.pop("nhia_enrollee_id", "") or "").strip()
+    nhia_scheme = str(mapped.pop("nhia_scheme_name", "") or "").strip()
+    if nhia_id:
+        mapped["nhia_coverage"] = {
+            "enrollee_id": nhia_id,
+            "scheme_name": nhia_scheme or "NHIA Formal Sector Social Health Insurance",
+        }
+
+    ref_fac = str(mapped.pop("referral_target_facility", "") or "").strip()
+    ref_hfr = str(mapped.pop("referral_target_hfr_code", "") or "").strip()
+    ref_reason = str(mapped.pop("referral_reason", "") or "").strip()
+    if ref_fac and ref_reason:
+        mapped["referral"] = {
+            "target_facility_name": ref_fac,
+            "target_hfr_code": ref_hfr or None,
+            "reason": ref_reason,
+        }
+
+    c_status = str(mapped.pop("consent_status", "") or "").strip()
+    c_purpose = str(mapped.pop("consent_purpose", "") or "").strip()
+    c_guardian = str(mapped.pop("consent_guardian_name", "") or "").strip()
+    if c_status or c_purpose or c_guardian:
+        mapped["consent"] = {
+            "status": c_status or "active",
+            "purpose": c_purpose or "TREAT",
+            "guardian_name": c_guardian or None,
+        }
 
     return mapped

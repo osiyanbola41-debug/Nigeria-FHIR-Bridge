@@ -311,3 +311,29 @@ def normalize_nigerian_state(raw_state: str) -> NormalizationResult:
         ],
     )
 
+
+_NHIA_RE = re.compile(r"^[A-Za-z0-9\-/]{5,32}$")
+
+
+def normalize_nhia_id(raw_nhia: Optional[str]) -> Optional[str]:
+    """Validate optional NHIA enrollee/policy number cleanly."""
+    if raw_nhia is None:
+        return None
+    cleaned = re.sub(r"\s+", "", str(raw_nhia).strip()).upper()
+    if not cleaned:
+        return None
+    if not _NHIA_RE.match(cleaned):
+        raise ValueError(
+            f"Invalid NHIA Enrollee ID '{raw_nhia}'. Expected 5-32 alphanumeric/dash/slash characters."
+        )
+    return cleaned
+
+
+def compute_age_years(dob_iso: str, reference_date: Optional[str] = None) -> int:
+    """Compute completed integer years of age from ISO birthDate."""
+    dob = date.fromisoformat(dob_iso[:10])
+    ref = date.fromisoformat(reference_date[:10]) if reference_date else date.today()
+    years = ref.year - dob.year - ((ref.month, ref.day) < (dob.month, dob.day))
+    return max(0, years)
+
+

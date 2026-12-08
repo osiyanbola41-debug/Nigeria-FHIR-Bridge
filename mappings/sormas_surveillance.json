@@ -1,0 +1,25 @@
+{
+  "id": "sormas",
+  "name": "SORMAS IDSR Surveillance Case Export",
+  "description": "Maps SORMAS outbreak & Integrated Disease Surveillance (IDSR) case CSV extracts into FHIR R4 Bundles for NCDC/PHIS3 pipelines.",
+  "source_system": "SORMAS",
+  "column_mapping": {
+    "Reporting_Facility_HFR": "facility_code",
+    "Case_EPID_No": "hospital_patient_id",
+    "Person_NIN": "nin",
+    "Person_LastName": "surname",
+    "Person_FirstName": "other_names",
+    "Person_Sex": "gender",
+    "Person_Birthdate": "date_of_birth",
+    "Person_Phone": "phone_number",
+    "Person_Street": "address_line",
+    "District_LGA": "lga",
+    "Region_State": "state",
+    "Report_Date": "encounter_date",
+    "Care_Setting": "visit_type",
+    "Disease_Confirmed": "diagnosis_text",
+    "Disease_ICD10": "icd10_code",
+    "Body_Temp_C": "vitals.temperature_c"
+  },
+  "sample_csv": "Reporting_Facility_HFR,Case_EPID_No,Person_NIN,Person_LastName,Person_FirstName,Person_Sex,Person_Birthdate,Person_Phone,Person_Street,District_LGA,Region_State,Report_Date,Care_Setting,Disease_Confirmed,Disease_ICD10,Body_Temp_C\nNG-ED-HFR-00077,NIE-ED-ORE-26-0041,,Osawe,Osaze Emmanuel,M,12/07/1991,08067788990,45 Siluko Road,Oredo,Edo,2026-10-16,inpatient,Suspected Lassa fever (IDSR alert),A96.2,39.1\nNG-RV-HFR-00309,NIE-RV-PHC-26-0119,65201938472,Wike,Amaka Joy,F,05/02/2001,09021133445,19 Aba Road,Port Harcourt,Rivers,2026-10-16,outpatient,Confirmed Mpox (IDSR case),B04,38.3"
+}

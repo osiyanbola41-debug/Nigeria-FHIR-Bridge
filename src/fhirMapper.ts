@@ -1,4 +1,5 @@
 export type VisitType = "outpatient" | "emergency" | "inpatient";
+export type ProfilePresetId = "base_r4" | "nphcda_immunization_ig" | "nigeria_core_experimental";
 
 export interface VitalSignsInput {
   systolic_bp?: number | null;
@@ -32,6 +33,35 @@ export interface MedicationInput {
   duration_days?: number | null;
 }
 
+export interface AllergyInput {
+  substance: string;
+  criticality?: "high" | "low" | "unable-to-assess" | string;
+  reaction?: string | null;
+}
+
+export interface NhiaCoverageInput {
+  enrollee_id: string;
+  scheme_name?: string;
+  plan_code?: string | null;
+  payor_name?: string | null;
+  status?: "active" | "cancelled" | "draft" | string;
+}
+
+export interface ReferralInput {
+  target_facility_name: string;
+  target_hfr_code?: string | null;
+  reason: string;
+  priority?: "routine" | "urgent" | "asap" | "stat" | string;
+}
+
+export interface ConsentInput {
+  status: "active" | "inactive" | "rejected";
+  purpose: "TREAT" | "HRES" | "HMARK";
+  guardian_name?: string | null;
+  guardian_relationship?: string | null;
+  timestamp?: string | null;
+}
+
 export interface LegacyEncounterInput {
   facility_code: string;
   hospital_patient_id: string;
@@ -52,6 +82,10 @@ export interface LegacyEncounterInput {
   lab_results?: LabResultInput[];
   immunizations?: ImmunizationInput[];
   medications?: MedicationInput[];
+  allergies?: AllergyInput[];
+  nhia_coverage?: NhiaCoverageInput | null;
+  referral?: ReferralInput | null;
+  consent?: ConsentInput | null;
 }
 
 export interface ValidationCheckItem {
@@ -68,6 +102,9 @@ export interface FieldErrorItem {
 
 export interface TranslationOptions {
   includeProfileMeta?: boolean;
+  profilePreset?: ProfilePresetId;
+  anonymize?: boolean;
+  anonymizeSalt?: string;
   referenceProfiles?: Partial<typeof DEFAULT_REFERENCE_PROFILES>;
 }
 
@@ -90,15 +127,67 @@ export const STANDARD_NG_MOBILE_PREFIXES = new Set(["70", "71", "80", "81", "90"
 
 export const DEFAULT_NIN_OID = "urn:oid:2.16.840.1.113883.3.9143.1";
 export const DEFAULT_HFR_URI = "https://hfr.health.gov.ng";
+export const DEFAULT_NHIA_URI = "https://www.nhia.gov.ng/enrollee";
+
+export const PROFILE_PRESET_DEFS: Record<
+  ProfilePresetId,
+  {
+    id: ProfilePresetId;
+    label: string;
+    status: string;
+    description: string;
+    profiles: Record<string, string>;
+  }
+> = {
+  base_r4: {
+    id: "base_r4",
+    label: "Base HL7 FHIR R4 (Default)",
+    status: "production_safe",
+    description:
+      "Omits unverified Meta.profile URIs so Bundles validate cleanly against standard HL7 FHIR R4.",
+    profiles: {},
+  },
+  nphcda_immunization_ig: {
+    id: "nphcda_immunization_ig",
+    label: "NPHCDA-ImmunizationIG (WHO SMART)",
+    status: "domain_ig",
+    description:
+      "Attaches NgImmPatient, NgImmEncounter, and NgImmImmunization canonical profiles.",
+    profiles: {
+      patient:
+        "https://build.fhir.org/ig/Nigeria-FHIR-Community/NPHCDA-ImmunizationIG/StructureDefinition/NgImmPatient",
+      encounter:
+        "https://build.fhir.org/ig/Nigeria-FHIR-Community/NPHCDA-ImmunizationIG/StructureDefinition/NgImmEncounter",
+      immunization:
+        "https://build.fhir.org/ig/Nigeria-FHIR-Community/NPHCDA-ImmunizationIG/StructureDefinition/NgImmImmunization",
+    },
+  },
+  nigeria_core_experimental: {
+    id: "nigeria_core_experimental",
+    label: "Nigeria-Core CI Build 0.0.0 (Experimental)",
+    status: "experimental_ci_0_0_0",
+    description:
+      "Unauthorized continuous build (v0.0.0). Inspect digitalhealth-gov-ng/Nigeria-Core before production use.",
+    profiles: {
+      patient: "https://nigeria-fhir.health.gov.ng/StructureDefinition/NgPatient",
+      encounter: "https://nigeria-fhir.health.gov.ng/StructureDefinition/NgEncounter",
+      condition: "https://nigeria-fhir.health.gov.ng/StructureDefinition/NgCondition",
+      observation: "https://nigeria-fhir.health.gov.ng/StructureDefinition/NgObservation",
+      immunization: "https://nigeria-fhir.health.gov.ng/StructureDefinition/NgImmunization",
+      medicationrequest:
+        "https://nigeria-fhir.health.gov.ng/StructureDefinition/NgMedicationRequest",
+    },
+  },
+};
 
 export const DEFAULT_REFERENCE_PROFILES = {
-  patient: "https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-patient",
-  encounter: "https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-encounter",
-  condition: "https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-condition",
-  observation: "https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-observation",
-  immunization: "https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-immunization",
+  patient: "https://nigeria-fhir.health.gov.ng/StructureDefinition/NgPatient",
+  encounter: "https://nigeria-fhir.health.gov.ng/StructureDefinition/NgEncounter",
+  condition: "https://nigeria-fhir.health.gov.ng/StructureDefinition/NgCondition",
+  observation: "https://nigeria-fhir.health.gov.ng/StructureDefinition/NgObservation",
+  immunization: "https://nigeria-fhir.health.gov.ng/StructureDefinition/NgImmunization",
   medicationrequest:
-    "https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-medicationrequest",
+    "https://nigeria-fhir.health.gov.ng/StructureDefinition/NgMedicationRequest",
 };
 
 const GENDER_MAP: Record<string, "male" | "female" | "other" | "unknown"> = {
@@ -134,6 +223,7 @@ const INTERPRETATION_MAP: Record<string, { code: string; display: string }> = {
 
 const ICD10_REGEX = /^[A-TV-Z][0-9][0-9AB](?:\.[0-9A-TV-Z]{1,4})?$/;
 const LOINC_REGEX = /^\d{1,7}-\d$/;
+const NHIA_REGEX = /^[A-Za-z0-9\-/]{5,32}$/;
 
 export function normalizeNigerianPhoneWithDiagnostics(
   rawPhone?: string | null
@@ -249,7 +339,6 @@ export function parseLegacyDate(rawDate: string, allowFuture = false): string {
     month = m;
     day = d;
   } else if (/^\d{2}[/-]\d{2}[/-]\d{4}$/.test(text)) {
-    // Explicit Nigerian day-first convention (DD/MM/YYYY or DD-MM-YYYY)
     const [d, m, y] = text.split(/[/-]/).map(Number);
     year = y;
     month = m;
@@ -304,44 +393,23 @@ export function parseEncounterDatetime(rawDt: string): string {
   return parseLegacyDate(text, true);
 }
 
+export function computeAgeYears(dobIso: string): number {
+  const [y, m, d] = dobIso.slice(0, 10).split("-").map(Number);
+  if (!y || !m || !d) return 30;
+  const today = new Date();
+  let age = today.getUTCFullYear() - y;
+  const curM = today.getUTCMonth() + 1;
+  const curD = today.getUTCDate();
+  if (curM < m || (curM === m && curD < d)) age -= 1;
+  return Math.max(0, age);
+}
+
 export const NIGERIAN_STATES = [
-  "Abia",
-  "Adamawa",
-  "Akwa Ibom",
-  "Anambra",
-  "Bauchi",
-  "Bayelsa",
-  "Benue",
-  "Borno",
-  "Cross River",
-  "Delta",
-  "Ebonyi",
-  "Edo",
-  "Ekiti",
-  "Enugu",
-  "FCT Abuja",
-  "Gombe",
-  "Imo",
-  "Jigawa",
-  "Kaduna",
-  "Kano",
-  "Katsina",
-  "Kebbi",
-  "Kogi",
-  "Kwara",
-  "Lagos",
-  "Nasarawa",
-  "Niger",
-  "Ogun",
-  "Ondo",
-  "Osun",
-  "Oyo",
-  "Plateau",
-  "Rivers",
-  "Sokoto",
-  "Taraba",
-  "Yobe",
-  "Zamfara",
+  "Abia", "Adamawa", "Akwa Ibom", "Anambra", "Bauchi", "Bayelsa", "Benue", "Borno",
+  "Cross River", "Delta", "Ebonyi", "Edo", "Ekiti", "Enugu", "FCT Abuja", "Gombe",
+  "Imo", "Jigawa", "Kaduna", "Kano", "Katsina", "Kebbi", "Kogi", "Kwara", "Lagos",
+  "Nasarawa", "Niger", "Ogun", "Ondo", "Osun", "Oyo", "Plateau", "Rivers", "Sokoto",
+  "Taraba", "Yobe", "Zamfara",
 ];
 
 const STATE_CANONICAL_LOOKUP = new Map(NIGERIAN_STATES.map((s) => [s.toLowerCase(), s]));
@@ -400,12 +468,24 @@ export function deterministicUuid(seed: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
-function optionalMeta(
-  enabled: boolean,
-  profileUri?: string
+export function saltedPseudonym(value: string, salt: string, prefix = "NDPA"): string {
+  const digest = deterministicUuid(`${salt}:${value}`).replace(/-/g, "").slice(0, 12).toUpperCase();
+  return `${prefix}-${digest}`;
+}
+
+function resolveMeta(
+  resourceKey: string,
+  profilePreset: ProfilePresetId,
+  includeProfileMeta: boolean,
+  customProfiles: Partial<typeof DEFAULT_REFERENCE_PROFILES>
 ): { meta: { profile: string[] } } | Record<string, never> {
-  if (enabled && profileUri && profileUri.trim()) {
-    return { meta: { profile: [profileUri.trim()] } };
+  const presetProfiles = PROFILE_PRESET_DEFS[profilePreset]?.profiles ?? {};
+  if (profilePreset !== "base_r4" && presetProfiles[resourceKey]) {
+    return { meta: { profile: [presetProfiles[resourceKey]] } };
+  }
+  const customUri = customProfiles[resourceKey as keyof typeof DEFAULT_REFERENCE_PROFILES];
+  if (includeProfileMeta && customUri && customUri.trim()) {
+    return { meta: { profile: [customUri.trim()] } };
   }
   return {};
 }
@@ -414,8 +494,11 @@ export function translateLegacyRecord(
   input: LegacyEncounterInput,
   options: TranslationOptions = {}
 ): TranslationOutcome {
-  const includeProfileMeta = Boolean(options.includeProfileMeta);
-  const profiles = { ...DEFAULT_REFERENCE_PROFILES, ...(options.referenceProfiles ?? {}) };
+  const profilePreset: ProfilePresetId = options.profilePreset ?? "base_r4";
+  const includeProfileMeta = Boolean(options.includeProfileMeta) || profilePreset !== "base_r4";
+  const anonymize = Boolean(options.anonymize);
+  const salt = options.anonymizeSalt ?? "nigeria-fhir-bridge-ndpa-salt";
+  const customProfiles = { ...DEFAULT_REFERENCE_PROFILES, ...(options.referenceProfiles ?? {}) };
 
   const fieldErrors: FieldErrorItem[] = [];
   const pushError = (field: string, message: string) => {
@@ -510,6 +593,17 @@ export function translateLegacyRecord(
     }
   }
 
+  const nhiaIn = input.nhia_coverage;
+  let nhiaEnrolleeId: string | null = null;
+  if (nhiaIn && clean(nhiaIn.enrollee_id)) {
+    const cand = clean(nhiaIn.enrollee_id).replace(/\s+/g, "").toUpperCase();
+    if (!NHIA_REGEX.test(cand)) {
+      pushError("nhia_coverage.enrollee_id", "Invalid NHIA Enrollee ID format.");
+    } else {
+      nhiaEnrolleeId = cand;
+    }
+  }
+
   const v = input.vitals;
   if (v) {
     const checkVitalRange = (
@@ -569,7 +663,6 @@ export function translateLegacyRecord(
   });
 
   const errors = fieldErrors.map((e) => e.message);
-
   if (fieldErrors.length > 0) {
     return {
       ok: false,
@@ -589,10 +682,27 @@ export function translateLegacyRecord(
     };
   }
 
+  // NDPA 2023 Salted Pseudonymization when anonymize=true
+  const effectiveFolderId = anonymize
+    ? saltedPseudonym(`${facilityCode}:${hospitalPatientId}`, salt, "MR-ANON")
+    : hospitalPatientId;
+  const effectiveNin = nin ? (anonymize ? saltedPseudonym(nin, salt, "NIN-HASH") : nin) : null;
+  const effectiveSurname = anonymize ? "Redacted" : surname;
+  const effectiveOtherNames = anonymize
+    ? saltedPseudonym(`${facilityCode}:${hospitalPatientId}:${nin ?? ""}`, salt, "ANON")
+    : otherNames;
+  const effectivePhone = anonymize ? null : normalizedPhone;
+  const effectiveAddressLine = anonymize ? "[REDACTED - NDPA 2023 De-Identified]" : addressLine;
+  const effectiveNhiaId = nhiaEnrolleeId
+    ? anonymize
+      ? saltedPseudonym(nhiaEnrolleeId, salt, "NHIA-HASH")
+      : nhiaEnrolleeId
+    : null;
+
   const facilityPatientSystem = `urn:ng:hfr:${facilityCode}:patient-id`;
   const identifiers: Record<string, unknown>[] = [];
 
-  if (nin) {
+  if (effectiveNin) {
     identifiers.push({
       use: "official",
       type: {
@@ -603,10 +713,10 @@ export function translateLegacyRecord(
             display: "National unique individual identifier",
           },
         ],
-        text: "National Identification Number (NIN)",
+        text: `National Identification Number (NIN)${anonymize ? " [NDPA Pseudonym]" : ""}`,
       },
       system: DEFAULT_NIN_OID,
-      value: nin,
+      value: effectiveNin,
     });
   }
 
@@ -620,35 +730,35 @@ export function translateLegacyRecord(
           display: "Medical record number",
         },
       ],
-      text: "Hospital Patient Folder Number",
+      text: `Hospital Patient Folder Number${anonymize ? " [NDPA Pseudonym]" : ""}`,
     },
     system: facilityPatientSystem,
-    value: hospitalPatientId,
+    value: effectiveFolderId,
     assigner: {
       display: `HFR Facility ${facilityCode}`,
     },
   });
 
-  const fullName = `${otherNames} ${surname}`.trim();
+  const fullName = `${effectiveOtherNames} ${effectiveSurname}`.trim();
   const patientResource: Record<string, unknown> = {
     resourceType: "Patient",
-    ...optionalMeta(includeProfileMeta, profiles.patient),
+    ...resolveMeta("patient", profilePreset, includeProfileMeta, customProfiles),
     identifier: identifiers,
     active: true,
     name: [
       {
-        use: "official",
+        use: anonymize ? "anonymous" : "official",
         text: fullName,
-        family: surname,
-        given: otherNames.split(" ").filter(Boolean),
+        family: effectiveSurname,
+        given: effectiveOtherNames.split(" ").filter(Boolean),
       },
     ],
-    ...(normalizedPhone
+    ...(effectivePhone
       ? {
           telecom: [
             {
               system: "phone",
-              value: normalizedPhone,
+              value: effectivePhone,
               use: "mobile",
             },
           ],
@@ -660,8 +770,8 @@ export function translateLegacyRecord(
       {
         use: "home",
         type: "physical",
-        text: `${addressLine}, ${lga} LGA, ${state}, Nigeria`,
-        line: [addressLine],
+        text: `${effectiveAddressLine}, ${lga} LGA, ${state}, Nigeria`,
+        line: [effectiveAddressLine],
         district: lga,
         state,
         country: "NG",
@@ -676,9 +786,11 @@ export function translateLegacyRecord(
     },
   };
 
-  const patientUuid = deterministicUuid(`patient:${facilityCode}:${hospitalPatientId}`);
+  const patientUuid = deterministicUuid(
+    `patient:${facilityCode}:${hospitalPatientId}:${anonymize ? "anon" : "raw"}`
+  );
   const encounterUuid = deterministicUuid(
-    `encounter:${facilityCode}:${hospitalPatientId}:${encounterDateIso}:${visitType}`
+    `encounter:${facilityCode}:${hospitalPatientId}:${encounterDateIso}:${visitType}:${anonymize ? "anon" : "raw"}`
   );
   const conditionUuid = deterministicUuid(`condition:${encounterUuid}:${icd10 ?? diagnosisText}`);
 
@@ -688,7 +800,7 @@ export function translateLegacyRecord(
 
   const encounterResource: Record<string, unknown> = {
     resourceType: "Encounter",
-    ...optionalMeta(includeProfileMeta, profiles.encounter),
+    ...resolveMeta("encounter", profilePreset, includeProfileMeta, customProfiles),
     status: "finished",
     class: {
       system: "http://terminology.hl7.org/CodeSystem/v3-ActCode",
@@ -707,25 +819,17 @@ export function translateLegacyRecord(
         text: visitMeta.label,
       },
     ],
-    subject: {
-      reference: patientRef,
-      display: fullName,
-    },
-    period: {
-      start: encounterDateIso,
-    },
+    subject: { reference: patientRef, display: fullName },
+    period: { start: encounterDateIso },
     serviceProvider: {
-      identifier: {
-        system: DEFAULT_HFR_URI,
-        value: facilityCode,
-      },
+      identifier: { system: DEFAULT_HFR_URI, value: facilityCode },
       display: `HFR Facility ${facilityCode}`,
     },
   };
 
   const conditionResource: Record<string, unknown> = {
     resourceType: "Condition",
-    ...optionalMeta(includeProfileMeta, profiles.condition),
+    ...resolveMeta("condition", profilePreset, includeProfileMeta, customProfiles),
     clinicalStatus: {
       coding: [
         {
@@ -769,13 +873,8 @@ export function translateLegacyRecord(
         : {}),
       text: diagnosisText,
     },
-    subject: {
-      reference: patientRef,
-      display: fullName,
-    },
-    encounter: {
-      reference: encounterRef,
-    },
+    subject: { reference: patientRef, display: fullName },
+    encounter: { reference: encounterRef },
     recordedDate: encounterDateIso,
   };
 
@@ -786,28 +885,22 @@ export function translateLegacyRecord(
       request: {
         method: "POST",
         url: "Patient",
-        ifNoneExist: `identifier=${facilityPatientSystem}|${hospitalPatientId}`,
+        ifNoneExist: `identifier=${facilityPatientSystem}|${effectiveFolderId}`,
       },
     },
     {
       fullUrl: encounterRef,
       resource: encounterResource,
-      request: {
-        method: "POST",
-        url: "Encounter",
-      },
+      request: { method: "POST", url: "Encounter" },
     },
     {
       fullUrl: `urn:uuid:${conditionUuid}`,
       resource: conditionResource,
-      request: {
-        method: "POST",
-        url: "Condition",
-      },
+      request: { method: "POST", url: "Condition" },
     },
   ];
 
-  // Vital Signs Observations
+  // Vitals
   const vitalCategory = [
     {
       coding: [
@@ -824,45 +917,25 @@ export function translateLegacyRecord(
     const components: Record<string, unknown>[] = [];
     if (v.systolic_bp != null) {
       components.push({
-        code: {
-          coding: [{ system: "http://loinc.org", code: "8480-6", display: "Systolic blood pressure" }],
-        },
-        valueQuantity: {
-          value: Number(v.systolic_bp),
-          unit: "mmHg",
-          system: "http://unitsofmeasure.org",
-          code: "mm[Hg]",
-        },
+        code: { coding: [{ system: "http://loinc.org", code: "8480-6", display: "Systolic blood pressure" }] },
+        valueQuantity: { value: Number(v.systolic_bp), unit: "mmHg", system: "http://unitsofmeasure.org", code: "mm[Hg]" },
       });
     }
     if (v.diastolic_bp != null) {
       components.push({
-        code: {
-          coding: [{ system: "http://loinc.org", code: "8462-4", display: "Diastolic blood pressure" }],
-        },
-        valueQuantity: {
-          value: Number(v.diastolic_bp),
-          unit: "mmHg",
-          system: "http://unitsofmeasure.org",
-          code: "mm[Hg]",
-        },
+        code: { coding: [{ system: "http://loinc.org", code: "8462-4", display: "Diastolic blood pressure" }] },
+        valueQuantity: { value: Number(v.diastolic_bp), unit: "mmHg", system: "http://unitsofmeasure.org", code: "mm[Hg]" },
       });
     }
     entries.push({
       fullUrl: `urn:uuid:${deterministicUuid(`vital-bp:${encounterUuid}`)}`,
       resource: {
         resourceType: "Observation",
-        ...optionalMeta(includeProfileMeta, profiles.observation),
+        ...resolveMeta("observation", profilePreset, includeProfileMeta, customProfiles),
         status: "final",
         category: vitalCategory,
         code: {
-          coding: [
-            {
-              system: "http://loinc.org",
-              code: "85354-9",
-              display: "Blood pressure panel with all children optional",
-            },
-          ],
+          coding: [{ system: "http://loinc.org", code: "85354-9", display: "Blood pressure panel with all children optional" }],
           text: "Blood Pressure",
         },
         subject: { reference: patientRef, display: fullName },
@@ -874,42 +947,10 @@ export function translateLegacyRecord(
     });
   }
 
-  const scalarVitals: Array<{
-    key: string;
-    val: number | null | undefined;
-    loinc: string;
-    display: string;
-    text: string;
-    unit: string;
-    ucum: string;
-  }> = [
-    {
-      key: "temp",
-      val: v?.temperature_c,
-      loinc: "8310-5",
-      display: "Body temperature",
-      text: "Body Temperature",
-      unit: "Cel",
-      ucum: "Cel",
-    },
-    {
-      key: "weight",
-      val: v?.weight_kg,
-      loinc: "29463-7",
-      display: "Body weight",
-      text: "Body Weight",
-      unit: "kg",
-      ucum: "kg",
-    },
-    {
-      key: "muac",
-      val: v?.muac_cm,
-      loinc: "56072-2",
-      display: "Circumference Mid upper arm - right",
-      text: "Mid-Upper Arm Circumference (MUAC)",
-      unit: "cm",
-      ucum: "cm",
-    },
+  const scalarVitals = [
+    { key: "temp", val: v?.temperature_c, loinc: "8310-5", display: "Body temperature", text: "Body Temperature", unit: "Cel", ucum: "Cel" },
+    { key: "weight", val: v?.weight_kg, loinc: "29463-7", display: "Body weight", text: "Body Weight", unit: "kg", ucum: "kg" },
+    { key: "muac", val: v?.muac_cm, loinc: "56072-2", display: "Circumference Mid upper arm - right", text: "Mid-Upper Arm Circumference (MUAC)", unit: "cm", ucum: "cm" },
   ];
 
   for (const sv of scalarVitals) {
@@ -918,28 +959,20 @@ export function translateLegacyRecord(
       fullUrl: `urn:uuid:${deterministicUuid(`vital-${sv.key}:${encounterUuid}`)}`,
       resource: {
         resourceType: "Observation",
-        ...optionalMeta(includeProfileMeta, profiles.observation),
+        ...resolveMeta("observation", profilePreset, includeProfileMeta, customProfiles),
         status: "final",
         category: vitalCategory,
-        code: {
-          coding: [{ system: "http://loinc.org", code: sv.loinc, display: sv.display }],
-          text: sv.text,
-        },
+        code: { coding: [{ system: "http://loinc.org", code: sv.loinc, display: sv.display }], text: sv.text },
         subject: { reference: patientRef, display: fullName },
         encounter: { reference: encounterRef },
         effectiveDateTime: encounterDateIso,
-        valueQuantity: {
-          value: Number(sv.val),
-          unit: sv.unit,
-          system: "http://unitsofmeasure.org",
-          code: sv.ucum,
-        },
+        valueQuantity: { value: Number(sv.val), unit: sv.unit, system: "http://unitsofmeasure.org", code: sv.ucum },
       },
       request: { method: "POST", url: "Observation" },
     });
   }
 
-  // Laboratory Results + DiagnosticReport
+  // Labs
   if (labResults.length > 0) {
     const resultRefs: Array<{ reference: string; display: string }> = [];
     labResults.forEach((lab, idx) => {
@@ -951,7 +984,6 @@ export function translateLegacyRecord(
       const interpMeta = interpKey
         ? INTERPRETATION_MAP[interpKey] || { code: "IND", display: clean(lab.interpretation) }
         : null;
-
       const numericVal = Number(lab.value);
       const isNumeric = lab.value.trim() !== "" && !Number.isNaN(numericVal);
 
@@ -959,30 +991,12 @@ export function translateLegacyRecord(
         fullUrl: obsRef,
         resource: {
           resourceType: "Observation",
-          ...optionalMeta(includeProfileMeta, profiles.observation),
+          ...resolveMeta("observation", profilePreset, includeProfileMeta, customProfiles),
           status: "final",
-          category: [
-            {
-              coding: [
-                {
-                  system: "http://terminology.hl7.org/CodeSystem/observation-category",
-                  code: "laboratory",
-                  display: "Laboratory",
-                },
-              ],
-            },
-          ],
+          category: [{ coding: [{ system: "http://terminology.hl7.org/CodeSystem/observation-category", code: "laboratory", display: "Laboratory" }] }],
           code: {
             ...(lab.loinc_code
-              ? {
-                  coding: [
-                    {
-                      system: "http://loinc.org",
-                      code: clean(lab.loinc_code),
-                      display: lab.test_name,
-                    },
-                  ],
-                }
+              ? { coding: [{ system: "http://loinc.org", code: clean(lab.loinc_code), display: lab.test_name }] }
               : {}),
             text: lab.test_name,
           },
@@ -994,9 +1008,7 @@ export function translateLegacyRecord(
                 valueQuantity: {
                   value: numericVal,
                   unit: clean(lab.unit) || "1",
-                  ...(clean(lab.unit)
-                    ? { system: "http://unitsofmeasure.org", code: clean(lab.unit) }
-                    : {}),
+                  ...(clean(lab.unit) ? { system: "http://unitsofmeasure.org", code: clean(lab.unit) } : {}),
                 },
               }
             : { valueString: clean(lab.value) }),
@@ -1004,13 +1016,7 @@ export function translateLegacyRecord(
             ? {
                 interpretation: [
                   {
-                    coding: [
-                      {
-                        system: "http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation",
-                        code: interpMeta.code,
-                        display: interpMeta.display,
-                      },
-                    ],
+                    coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation", code: interpMeta.code, display: interpMeta.display }],
                     text: clean(lab.interpretation),
                   },
                 ],
@@ -1026,17 +1032,7 @@ export function translateLegacyRecord(
       resource: {
         resourceType: "DiagnosticReport",
         status: "final",
-        category: [
-          {
-            coding: [
-              {
-                system: "http://terminology.hl7.org/CodeSystem/v2-0074",
-                code: "LAB",
-                display: "Laboratory",
-              },
-            ],
-          },
-        ],
+        category: [{ coding: [{ system: "http://terminology.hl7.org/CodeSystem/v2-0074", code: "LAB", display: "Laboratory" }] }],
         code: { text: "Clinic Laboratory Diagnostic Panel" },
         subject: { reference: patientRef, display: fullName },
         encounter: { reference: encounterRef },
@@ -1054,19 +1050,11 @@ export function translateLegacyRecord(
       fullUrl: `urn:uuid:${immUuid}`,
       resource: {
         resourceType: "Immunization",
-        ...optionalMeta(includeProfileMeta, profiles.immunization),
+        ...resolveMeta("immunization", profilePreset, includeProfileMeta, customProfiles),
         status: "completed",
         vaccineCode: {
           ...(clean(imm.vaccine_code)
-            ? {
-                coding: [
-                  {
-                    system: "http://hl7.org/fhir/sid/cvx",
-                    code: clean(imm.vaccine_code),
-                    display: imm.vaccine_name,
-                  },
-                ],
-              }
+            ? { coding: [{ system: "http://hl7.org/fhir/sid/cvx", code: clean(imm.vaccine_code), display: imm.vaccine_name }] }
             : {}),
           text: imm.vaccine_name,
         },
@@ -1074,22 +1062,20 @@ export function translateLegacyRecord(
         encounter: { reference: encounterRef },
         occurrenceDateTime: clean(imm.administration_date) || encounterDateIso,
         ...(clean(imm.lot_number) ? { lotNumber: clean(imm.lot_number) } : {}),
-        ...(imm.dose_number != null
-          ? { protocolApplied: [{ doseNumberPositiveInt: Number(imm.dose_number) }] }
-          : {}),
+        ...(imm.dose_number != null ? { protocolApplied: [{ doseNumberPositiveInt: Number(imm.dose_number) }] } : {}),
       },
       request: { method: "POST", url: "Immunization" },
     });
   });
 
-  // MedicationRequests
+  // Medications
   medications.forEach((med, idx) => {
     const medUuid = deterministicUuid(`medication:${encounterUuid}:${idx}:${med.medication_name}`);
     entries.push({
       fullUrl: `urn:uuid:${medUuid}`,
       resource: {
         resourceType: "MedicationRequest",
-        ...optionalMeta(includeProfileMeta, profiles.medicationrequest),
+        ...resolveMeta("medicationrequest", profilePreset, includeProfileMeta, customProfiles),
         status: "active",
         intent: "order",
         medicationCodeableConcept: { text: med.medication_name },
@@ -1120,33 +1106,168 @@ export function translateLegacyRecord(
     });
   });
 
+  // Allergies
+  (input.allergies ?? []).forEach((alg, idx) => {
+    if (!clean(alg.substance)) return;
+    entries.push({
+      fullUrl: `urn:uuid:${deterministicUuid(`allergy:${encounterUuid}:${idx}:${alg.substance}`)}`,
+      resource: {
+        resourceType: "AllergyIntolerance",
+        clinicalStatus: {
+          coding: [{ system: "http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical", code: "active", display: "Active" }],
+        },
+        verificationStatus: {
+          coding: [{ system: "http://terminology.hl7.org/CodeSystem/allergyintolerance-verification", code: "confirmed", display: "Confirmed" }],
+        },
+        criticality: alg.criticality || "high",
+        code: { text: clean(alg.substance) },
+        patient: { reference: patientRef, display: fullName },
+        ...(clean(alg.reaction) ? { note: [{ text: clean(alg.reaction) }] } : {}),
+      },
+      request: { method: "POST", url: "AllergyIntolerance" },
+    });
+  });
+
+  // NHIA Coverage
+  if (effectiveNhiaId) {
+    const schemeName = clean(nhiaIn?.scheme_name) || "NHIA Formal Sector Social Health Insurance";
+    entries.push({
+      fullUrl: `urn:uuid:${deterministicUuid(`nhia-coverage:${encounterUuid}:${effectiveNhiaId}`)}`,
+      resource: {
+        resourceType: "Coverage",
+        identifier: [{ system: DEFAULT_NHIA_URI, value: effectiveNhiaId }],
+        status: nhiaIn?.status || "active",
+        type: {
+          coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-ActCode", code: "PUBLICPOL", display: "Public Health Program" }],
+          text: schemeName,
+        },
+        subscriber: { reference: patientRef, display: fullName },
+        subscriberId: effectiveNhiaId,
+        beneficiary: { reference: patientRef, display: fullName },
+        payor: [{ display: clean(nhiaIn?.payor_name) || "National Health Insurance Authority (NHIA)" }],
+        class: [
+          {
+            type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/coverage-class", code: "plan", display: "Plan" }] },
+            value: clean(nhiaIn?.plan_code) || "NHIA-GIFSHIP",
+            name: schemeName,
+          },
+        ],
+      },
+      request: { method: "POST", url: "Coverage" },
+    });
+  }
+
+  // Upward Referral ServiceRequest
+  if (input.referral && clean(input.referral.target_facility_name) && clean(input.referral.reason)) {
+    const ref = input.referral;
+    entries.push({
+      fullUrl: `urn:uuid:${deterministicUuid(`referral:${encounterUuid}:${ref.target_facility_name}`)}`,
+      resource: {
+        resourceType: "ServiceRequest",
+        status: "active",
+        intent: "order",
+        category: [{ coding: [{ system: "http://snomed.info/sct", code: "3457005", display: "Patient referral" }], text: "Upward Facility Referral" }],
+        priority: ref.priority || "urgent",
+        code: { text: `Clinical Referral to ${clean(ref.target_facility_name)}` },
+        subject: { reference: patientRef, display: fullName },
+        encounter: { reference: encounterRef },
+        authoredOn: encounterDateIso,
+        requester: {
+          identifier: { system: DEFAULT_HFR_URI, value: facilityCode },
+          display: `HFR Facility ${facilityCode}`,
+        },
+        performer: [
+          {
+            display: clean(ref.target_facility_name),
+            ...(clean(ref.target_hfr_code)
+              ? { identifier: { system: DEFAULT_HFR_URI, value: clean(ref.target_hfr_code) } }
+              : {}),
+          },
+        ],
+        reasonCode: [{ text: clean(ref.reason) }],
+      },
+      request: { method: "POST", url: "ServiceRequest" },
+    });
+  }
+
+  // NDPA 2023 & GAID 2025 Consent
+  const consentWarnings: string[] = [];
+  if (input.consent) {
+    const cStatus = input.consent.status || "active";
+    const cPurpose = input.consent.purpose || "TREAT";
+    const age = computeAgeYears(isoDob);
+    const guardianName = anonymize ? null : clean(input.consent.guardian_name);
+    if (age < 18 && cStatus === "active" && !guardianName) {
+      consentWarnings.push(
+        `GAID 2025 Minor Consent Check: Patient age is ${age} (<18); guardian_name should be captured.`
+      );
+    }
+    const consentTime = input.consent.timestamp || new Date().toISOString();
+    entries.push({
+      fullUrl: `urn:uuid:${deterministicUuid(`consent:${encounterUuid}:${cStatus}`)}`,
+      resource: {
+        resourceType: "Consent",
+        status: cStatus,
+        scope: {
+          coding: [{ system: "http://terminology.hl7.org/CodeSystem/consentscope", code: "patient-privacy", display: "Privacy Consent" }],
+          text: "NDPA 2023 & GAID 2025 Article 18 Explicit Privacy Consent",
+        },
+        category: [{ coding: [{ system: "http://loinc.org", code: "59284-0", display: "Consent Document" }], text: "Withdrawable Electronic Health Data Consent" }],
+        patient: { reference: patientRef, display: fullName },
+        dateTime: consentTime,
+        performer: [
+          guardianName
+            ? { display: `${guardianName} (${clean(input.consent.guardian_relationship) || "Parent/Guardian"})` }
+            : { reference: patientRef, display: fullName },
+        ],
+        organization: [{ display: `HFR Facility ${facilityCode}` }],
+        policyRule: {
+          coding: [{ system: "https://ndpc.gov.ng/ndpa-2023", code: "GAID-2025-ART18", display: "Nigeria Data Protection Act 2023 / GAID 2025 Article 18" }],
+          text: "NDPA 2023 & GAID 2025",
+        },
+        verification: [{ verified: cStatus === "active" && (age >= 18 || Boolean(guardianName)), verificationDate: consentTime }],
+        provision: {
+          type: cStatus === "active" ? "permit" : "deny",
+          purpose: [{ system: "http://terminology.hl7.org/CodeSystem/v3-ActReason", code: cPurpose, display: cPurpose }],
+        },
+      },
+      request: { method: "POST", url: "Consent" },
+    });
+  }
+
   const bundleResource: Record<string, unknown> = {
     resourceType: "Bundle",
     type: "transaction",
     entry: entries,
   };
 
-  const phoneCheck: ValidationCheckItem =
-    normalizedPhone === null
-      ? {
-          id: "phone",
-          status: "info",
-          label: "Phone Omitted (Optional)",
-          detail: phoneWarnings[0] ?? "Patient.telecom left empty.",
-        }
-      : phoneWarnings.length > 0
-      ? {
-          id: "phone",
-          status: "info",
-          label: "Phone Normalized (Advisory)",
-          detail: phoneWarnings[0],
-        }
-      : {
-          id: "phone",
-          status: "pass",
-          label: "Phone E.164 Normalized",
-          detail: `${String(input.phone_number).trim()} -> ${normalizedPhone}`,
-        };
+  const phoneCheck: ValidationCheckItem = anonymize
+    ? {
+        id: "privacy",
+        status: "pass",
+        label: "NDPA 2023 Anonymized",
+        detail: `Salted pseudonyms applied (${effectiveOtherNames}) · telecom & street redacted`,
+      }
+    : normalizedPhone === null
+    ? {
+        id: "phone",
+        status: "info",
+        label: "Phone Omitted (Optional)",
+        detail: phoneWarnings[0] ?? "Patient.telecom left empty.",
+      }
+    : phoneWarnings.length > 0
+    ? {
+        id: "phone",
+        status: "info",
+        label: "Phone Normalized (Advisory)",
+        detail: phoneWarnings[0],
+      }
+    : {
+        id: "phone",
+        status: "pass",
+        label: "Phone E.164 Normalized",
+        detail: `${String(input.phone_number).trim()} -> ${normalizedPhone}`,
+      };
 
   const checks: ValidationCheckItem[] = [
     phoneCheck,
@@ -1158,14 +1279,19 @@ export function translateLegacyRecord(
     },
     {
       id: "identifiers",
-      status: nin ? "pass" : "info",
-      label: nin ? "NIN + HFR IDs Sliced" : "Optional NIN Omitted",
-      detail: nin ? `NI:${nin} + MR:${hospitalPatientId}` : `MR:${hospitalPatientId}`,
+      status: effectiveNin ? "pass" : "info",
+      label: effectiveNin ? "NIN + HFR IDs Sliced" : "Optional NIN Omitted",
+      detail: effectiveNin ? `NI:${effectiveNin} + MR:${effectiveFolderId}` : `MR:${effectiveFolderId}`,
     },
     {
       id: "bundle",
-      status: "pass",
-      label: includeProfileMeta ? "FHIR R4 + Reference Meta" : "Base FHIR R4 Transaction",
+      status: profilePreset === "nigeria_core_experimental" ? "info" : "pass",
+      label:
+        profilePreset === "nphcda_immunization_ig"
+          ? "NPHCDA-ImmunizationIG"
+          : profilePreset === "nigeria_core_experimental"
+          ? "Nigeria-Core 0.0.0 (Exp.)"
+          : "Base FHIR R4 Transaction",
       detail: `${entries.length} resources · Meta.profile ${includeProfileMeta ? "attached" : "omitted by default"}`,
     },
   ];
@@ -1174,9 +1300,156 @@ export function translateLegacyRecord(
     ok: true,
     errors: [],
     fieldErrors: [],
-    warnings: [...phoneWarnings, ...stateWarnings],
+    warnings: [...phoneWarnings, ...stateWarnings, ...consentWarnings],
     checks,
     patientResource,
     bundleResource,
+  };
+}
+
+export interface IpsExportResult {
+  ips_bundle: Record<string, unknown>;
+  qr_payload: string;
+  summary_card: {
+    v: string;
+    hfr: string;
+    mr: string;
+    name: string;
+    dob: string;
+    sex: string;
+    dx: string;
+    rx: string[];
+    imm: string[];
+    alg: string[];
+    nhia: string | null;
+    ref: string | null;
+    anon: boolean;
+  };
+  generated_at: string;
+}
+
+export function buildIpsPatientSummary(
+  input: LegacyEncounterInput,
+  options: TranslationOptions = {}
+): IpsExportResult | null {
+  const outcome = translateLegacyRecord(input, options);
+  if (!outcome.ok || !outcome.bundleResource || !outcome.patientResource) return null;
+
+  const entries = (outcome.bundleResource.entry as Array<Record<string, unknown>>) ?? [];
+  const patientEntry = entries.find(
+    (e) => (e.resource as Record<string, unknown>)?.resourceType === "Patient"
+  );
+  if (!patientEntry) return null;
+
+  const patientRef = String(patientEntry.fullUrl);
+  const pRes = patientEntry.resource as Record<string, unknown>;
+  const pName = String(((pRes.name as Array<{ text?: string }>) ?? [{}])[0]?.text ?? "Patient");
+  const pMr = String(((pRes.identifier as Array<{ value?: string }>) ?? []).slice(-1)[0]?.value ?? "");
+  const anonymize = Boolean(options.anonymize);
+
+  const refsFor = (types: string[]) =>
+    entries
+      .filter((e) => types.includes(String((e.resource as Record<string, unknown>)?.resourceType)))
+      .map((e) => ({ reference: String(e.fullUrl) }));
+
+  const condRefs = refsFor(["Condition"]);
+  const medRefs = refsFor(["MedicationRequest"]);
+  const algRefs = refsFor(["AllergyIntolerance"]);
+  const immRefs = refsFor(["Immunization"]);
+  const obsRefs = refsFor(["Observation", "DiagnosticReport"]);
+  const nowIso = new Date().toISOString();
+  const compUuid = deterministicUuid(`ips-composition:${patientRef}:${input.encounter_date}`);
+
+  const composition = {
+    resourceType: "Composition",
+    status: "final",
+    type: {
+      coding: [{ system: "http://loinc.org", code: "60591-5", display: "Patient summary Document" }],
+      text: "International Patient Summary (IPS - Nigeria)",
+    },
+    subject: { reference: patientRef, display: pName },
+    date: nowIso,
+    author: [
+      {
+        identifier: { system: DEFAULT_HFR_URI, value: input.facility_code },
+        display: `HFR Facility ${input.facility_code}`,
+      },
+    ],
+    title: `Nigeria Patient Summary Card - ${pName}`,
+    section: [
+      {
+        title: "Active Problems & Diagnoses",
+        code: { coding: [{ system: "http://loinc.org", code: "11450-4", display: "Problem list - Reported" }] },
+        entry: condRefs,
+      },
+      {
+        title: "Medication Summary",
+        code: { coding: [{ system: "http://loinc.org", code: "10160-0", display: "History of Medication use Narrative" }] },
+        ...(medRefs.length > 0
+          ? { entry: medRefs }
+          : { emptyReason: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/list-empty-reason", code: "nilknown", display: "Nil Known" }] } }),
+      },
+      {
+        title: "Allergies and Intolerances",
+        code: { coding: [{ system: "http://loinc.org", code: "48765-2", display: "Allergies and adverse reactions Document" }] },
+        ...(algRefs.length > 0
+          ? { entry: algRefs }
+          : { emptyReason: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/list-empty-reason", code: "nilknown", display: "No known allergies recorded" }] } }),
+      },
+      {
+        title: "Immunization History",
+        code: { coding: [{ system: "http://loinc.org", code: "11369-6", display: "History of Immunization Narrative" }] },
+        ...(immRefs.length > 0 ? { entry: immRefs } : {}),
+      },
+      ...(obsRefs.length > 0
+        ? [
+            {
+              title: "Vital Signs & Diagnostic Results",
+              code: { coding: [{ system: "http://loinc.org", code: "30954-2", display: "Relevant diagnostic tests/laboratory data Narrative" }] },
+              entry: obsRefs,
+            },
+          ]
+        : []),
+    ],
+  };
+
+  const ipsBundle = {
+    resourceType: "Bundle",
+    identifier: {
+      system: "https://nigeria-fhir-bridge.org/ips",
+      value: `IPS-${compUuid.slice(0, 12).toUpperCase()}`,
+    },
+    type: "document",
+    timestamp: nowIso,
+    entry: [
+      { fullUrl: `urn:uuid:${compUuid}`, resource: composition },
+      ...entries.map((e) => ({ fullUrl: e.fullUrl, resource: e.resource })),
+    ],
+  };
+
+  const summaryCard = {
+    v: "IPS-NG-V1",
+    hfr: input.facility_code,
+    mr: pMr,
+    name: pName,
+    dob: String(pRes.birthDate ?? ""),
+    sex: String(pRes.gender ?? ""),
+    dx: `${input.icd10_code ? `${input.icd10_code} ` : ""}${input.diagnosis_text}`.trim(),
+    rx: (input.medications ?? []).slice(0, 4).map((m) => m.medication_name),
+    imm: (input.immunizations ?? []).slice(0, 5).map((i) => `${i.vaccine_name}#D${i.dose_number ?? 1}`),
+    alg:
+      (input.allergies ?? []).length > 0
+        ? (input.allergies ?? []).slice(0, 4).map((a) => a.substance)
+        : ["None recorded"],
+    nhia: input.nhia_coverage && !anonymize ? input.nhia_coverage.enrollee_id : null,
+    ref: input.referral?.target_facility_name ?? null,
+    anon: anonymize,
+  };
+
+  return {
+    ips_bundle: ipsBundle,
+    qr_payload: JSON.stringify(summaryCard),
+    summary_card: summaryCard,
+    generated_at: nowIso,
   };
 }

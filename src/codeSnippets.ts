@@ -1,13 +1,22 @@
-import type { LegacyEncounterInput } from "./fhirMapper";
+import type { LegacyEncounterInput, ProfilePresetId } from "./fhirMapper";
 
 export type SnippetLanguage = "curl" | "python" | "node";
 
 export function generateClientSnippet(
   lang: SnippetLanguage,
   baseUrl: string,
-  payload: LegacyEncounterInput
+  payload: LegacyEncounterInput,
+  options: { profilePreset?: ProfilePresetId; anonymize?: boolean } = {}
 ): string {
-  const endpoint = `${baseUrl.replace(/\/+$/, "")}/api/v1/translate/bundle`;
+  const qsParams = new URLSearchParams();
+  if (options.profilePreset && options.profilePreset !== "base_r4") {
+    qsParams.set("profile_preset", options.profilePreset);
+  }
+  if (options.anonymize) {
+    qsParams.set("anonymize", "true");
+  }
+  const qs = qsParams.toString() ? `?${qsParams.toString()}` : "";
+  const endpoint = `${baseUrl.replace(/\/+$/, "")}/api/v1/translate/bundle${qs}`;
   const jsonBody = JSON.stringify(payload, null, 2);
 
   if (lang === "curl") {

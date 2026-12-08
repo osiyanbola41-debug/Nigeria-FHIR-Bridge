@@ -1,4 +1,4 @@
-"""Two-tier HL7 FHIR R4 validator: Base FHIR R4B schema checks + optional Nigeria-Core reference advisories."""
+"""Two-tier HL7 FHIR R4 validator: Base FHIR R4B schema + NPHCDA-ImmunizationIG / IPS / NDPA / Nigeria-Core advisories."""
 
 from __future__ import annotations
 
@@ -38,6 +38,7 @@ def _validate_patient_rules(
     base_path: str,
     cfg: Settings,
     require_profile_meta: bool,
+    profile_preset: str,
 ) -> List[Dict[str, str]]:
     checks: List[Dict[str, str]] = []
 
@@ -72,7 +73,7 @@ def _validate_patient_rules(
                 "warn",
                 "Nigerian Phone (+234) Omitted",
                 f"{base_path}.telecom",
-                "No phone telecom present on Patient (allowed in Base FHIR R4; recommended when clinic captures patient phone).",
+                "No phone telecom present on Patient (allowed in Base FHIR R4 or NDPA anonymized mode).",
             )
         )
     else:
@@ -120,14 +121,19 @@ def _validate_patient_rules(
 
     profiles = patient.get("meta", {}).get("profile", [])
     if profiles:
+        is_experimental_ng_core = any("Nigeria-Core" in str(p) or "NgPatient" in str(p) for p in profiles)
         checks.append(
             _make_check(
                 "NG-CORE-PROFILE-META",
                 "reference_advisory",
-                "pass",
-                "Reference Meta.profile Declared",
+                "warn" if is_experimental_ng_core else "pass",
+                "Profile Meta.profile Declared",
                 f"{base_path}.meta.profile",
-                f"Profile URI(s) declared: {', '.join(str(p) for p in profiles)}. Ensure exact match with digitalhealth-gov-ng/Nigeria-Core before strict server submission.",
+                (
+                    f"Declared {profiles[0]} (Experimental Nigeria-Core CI 0.0.0 build — not a frozen national standard)."
+                    if is_experimental_ng_core
+                    else f"Profile URI(s) declared: {', '.join(str(p) for p in profiles)}."
+                ),
             )
         )
     else:
@@ -135,12 +141,12 @@ def _validate_patient_rules(
             _make_check(
                 "NG-CORE-PROFILE-META",
                 "reference_advisory",
-                "fail" if require_profile_meta else "warn",
+                "fail" if (require_profile_meta or profile_preset == "nphcda_immunization_ig") else "warn",
                 "Base FHIR R4 (Meta.profile Omitted)",
                 f"{base_path}.meta.profile",
                 (
-                    "Meta.profile is required when require_profile_meta=true."
-                    if require_profile_meta
+                    "Meta.profile is required under the selected strict/IG validation mode."
+                    if (require_profile_meta or profile_preset == "nphcda_immunization_ig")
                     else "Meta.profile intentionally omitted so resource validates as standard Base FHIR R4 without claiming unverified profile conformance."
                 ),
             )
@@ -153,8 +159,9 @@ def validate_fhir_payload(
     payload: Dict[str, Any],
     settings: Settings | None = None,
     require_profile_meta: bool = False,
+    profile_preset: str = "base_r4",
 ) -> Dict[str, Any]:
-    """Validate an HL7 FHIR R4 Patient or Bundle with clear separation between Base R4 and reference advisories."""
+    """Validate an HL7 FHIR R4 Patient or Bundle (transaction or IPS document)."""
     cfg = settings or get_settings()
     resource_type = payload.get("resourceType")
     checks: List[Dict[str, str]] = []
@@ -173,13 +180,13 @@ def validate_fhir_payload(
         return {
             "valid": False,
             "base_fhir_r4_valid": False,
+            "profile_preset": profile_preset,
             "reference_target": "https://github.com/digitalhealth-gov-ng/Nigeria-Core",
             "resource_type": resource_type,
             "summary": {"pass": 0, "warn": 0, "fail": 1},
             "checks": checks,
         }
 
-    # 1. Strict Base HL7 FHIR R4B schema validation via fhir.resources
     try:
         if resource_type == "Patient":
             Patient.model_validate(payload)
@@ -209,26 +216,55 @@ def validate_fhir_payload(
                 )
             )
 
-    # 2. Resource & Reference checks
     if resource_type == "Patient":
-        checks.extend(_validate_patient_rules(payload, "Patient", cfg, require_profile_meta))
+        checks.extend(
+            _validate_patient_rules(payload, "Patient", cfg, require_profile_meta, profile_preset)
+        )
     else:
         bundle_type = payload.get("type")
+        is_ips_document = bundle_type == "document"
         checks.append(
             _make_check(
-                "FHIR-BUNDLE-TRANSACTION",
+                "FHIR-BUNDLE-TYPE",
                 "reference_advisory",
-                "pass" if bundle_type == "transaction" else "warn",
-                "Atomic Transaction Bundle",
+                "pass" if bundle_type in {"transaction", "document"} else "warn",
+                "IPS Document Bundle" if is_ips_document else "Atomic Transaction Bundle",
                 "Bundle.type",
-                "Bundle.type is 'transaction'."
-                if bundle_type == "transaction"
-                else f"Bundle.type is '{bundle_type}'; atomic clinic submissions recommend 'transaction'.",
+                (
+                    "Bundle.type is 'document' (IPS Patient Summary structure)."
+                    if is_ips_document
+                    else "Bundle.type is 'transaction'."
+                    if bundle_type == "transaction"
+                    else f"Bundle.type is '{bundle_type}'; clinic submissions recommend 'transaction' or 'document' for IPS."
+                ),
             )
         )
 
         entries = payload.get("entry", [])
         full_urls = {e.get("fullUrl") for e in entries if e.get("fullUrl")}
+
+        if is_ips_document:
+            first_res = (entries[0].get("resource", {}) if entries else {})
+            comp_ok = (
+                first_res.get("resourceType") == "Composition"
+                and any(
+                    c.get("code") == "60591-5"
+                    for c in first_res.get("type", {}).get("coding", [])
+                )
+            )
+            checks.append(
+                _make_check(
+                    "IPS-COMPOSITION-ROOT",
+                    "base_fhir_r4",
+                    "pass" if comp_ok else "fail",
+                    "IPS Composition Entry[0] (LOINC 60591-5)",
+                    "Bundle.entry[0].resource",
+                    "IPS Document anchored by Composition LOINC 60591-5."
+                    if comp_ok
+                    else "IPS Document Bundles must start with a Composition coded LOINC 60591-5.",
+                )
+            )
+
         patient_entries = [
             (idx, e.get("resource", {}))
             for idx, e in enumerate(entries)
@@ -243,7 +279,7 @@ def validate_fhir_payload(
                     "fail",
                     "Patient Entry Present",
                     "Bundle.entry",
-                    "Transaction Bundle does not contain a Patient resource.",
+                    "Bundle does not contain a Patient resource.",
                 )
             )
         else:
@@ -254,6 +290,7 @@ def validate_fhir_payload(
                         f"Bundle.entry[{idx}].resource",
                         cfg,
                         require_profile_meta,
+                        profile_preset,
                     )
                 )
 
@@ -262,7 +299,7 @@ def validate_fhir_payload(
             res = entry.get("resource", {})
             if not isinstance(res, dict):
                 continue
-            for ref_field in ("subject", "patient", "encounter"):
+            for ref_field in ("subject", "patient", "encounter", "beneficiary"):
                 ref_obj = res.get(ref_field)
                 if isinstance(ref_obj, dict):
                     ref_val = ref_obj.get("reference")
@@ -276,11 +313,91 @@ def validate_fhir_payload(
                 "pass" if not broken_refs else "fail",
                 "Internal Bundle urn:uuid References",
                 "Bundle.entry[*].reference",
-                "All internal subject/patient/encounter urn:uuid references resolve inside the Bundle."
+                "All internal subject/patient/encounter/beneficiary urn:uuid references resolve inside the Bundle."
                 if not broken_refs
                 else f"Unresolved internal references: {', '.join(broken_refs)}",
             )
         )
+
+        # NPHCDA Immunization IG specific check when requested or when Immunization exists
+        imm_entries = [
+            e.get("resource", {})
+            for e in entries
+            if isinstance(e.get("resource"), dict) and e["resource"].get("resourceType") == "Immunization"
+        ]
+        if imm_entries or profile_preset == "nphcda_immunization_ig":
+            if not imm_entries:
+                checks.append(
+                    _make_check(
+                        "NPHCDA-IMM-PRESENCE",
+                        "reference_advisory",
+                        "warn",
+                        "NPHCDA-ImmunizationIG Event Presence",
+                        "Bundle.entry",
+                        "NPHCDA-ImmunizationIG preset selected, but Bundle contains no Immunization resource.",
+                    )
+                )
+            else:
+                imm_ok = all(
+                    bool(im.get("occurrenceDateTime")) and bool(im.get("vaccineCode", {}).get("text") or im.get("vaccineCode", {}).get("coding"))
+                    for im in imm_entries
+                )
+                checks.append(
+                    _make_check(
+                        "NPHCDA-IMM-SCHEDULE",
+                        "base_fhir_r4",
+                        "pass" if imm_ok else "fail",
+                        "NPHCDA Immunization Vaccine & Occurrence",
+                        "Immunization.vaccineCode",
+                        f"{len(imm_entries)} Immunization event(s) carry vaccine coding/text and occurrenceDateTime."
+                        if imm_ok
+                        else "Immunization entry missing vaccineCode or occurrenceDateTime.",
+                    )
+                )
+
+        # NHIA Coverage & NDPA Consent checks
+        cov_entries = [
+            e.get("resource", {})
+            for e in entries
+            if isinstance(e.get("resource"), dict) and e["resource"].get("resourceType") == "Coverage"
+        ]
+        if cov_entries:
+            cov_ok = all(bool(c.get("subscriberId")) and bool(c.get("beneficiary", {}).get("reference")) for c in cov_entries)
+            checks.append(
+                _make_check(
+                    "NHIA-COVERAGE-LINK",
+                    "base_fhir_r4",
+                    "pass" if cov_ok else "fail",
+                    "NHIA Coverage Subscriber & Beneficiary",
+                    "Coverage.subscriberId",
+                    "NHIA Coverage includes subscriberId and Patient beneficiary link."
+                    if cov_ok
+                    else "Coverage entry missing subscriberId or beneficiary Patient reference.",
+                )
+            )
+
+        consent_entries = [
+            e.get("resource", {})
+            for e in entries
+            if isinstance(e.get("resource"), dict) and e["resource"].get("resourceType") == "Consent"
+        ]
+        if consent_entries:
+            consent_ok = all(
+                bool(c.get("policyRule")) and c.get("status") in {"active", "inactive", "rejected"}
+                for c in consent_entries
+            )
+            checks.append(
+                _make_check(
+                    "NDPA-2023-CONSENT",
+                    "reference_advisory",
+                    "pass" if consent_ok else "fail",
+                    "NDPA 2023 / GAID 2025 Consent Policy",
+                    "Consent.policyRule",
+                    "FHIR Consent encodes NDPA 2023 / GAID 2025 Article 18 policyRule and explicit status."
+                    if consent_ok
+                    else "Consent resource missing valid NDPA policyRule or status.",
+                )
+            )
 
         vital_obs = [
             e.get("resource", {})
@@ -343,6 +460,7 @@ def validate_fhir_payload(
     return {
         "valid": summary["fail"] == 0,
         "base_fhir_r4_valid": base_valid,
+        "profile_preset": profile_preset,
         "reference_target": "https://github.com/digitalhealth-gov-ng/Nigeria-Core",
         "resource_type": resource_type,
         "summary": summary,

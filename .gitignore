@@ -18,6 +18,12 @@ node_modules/
 dist/
 server.js
 
+# Runtime Outbox & Build Artifacts
+*.db
+*.sqlite
+nigeria_fhir_outbox_node.json
+*.egg-info/
+
 # OS / Editor
 .DS_Store
 Thumbs.db

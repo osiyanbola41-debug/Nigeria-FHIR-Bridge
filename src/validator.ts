@@ -1,4 +1,4 @@
-import { DEFAULT_NIN_OID } from "./fhirMapper.ts";
+import { DEFAULT_NIN_OID, type ProfilePresetId } from "./fhirMapper.ts";
 
 export type ValidationTier = "base_fhir_r4" | "reference_advisory";
 
@@ -14,6 +14,7 @@ export interface FhirRuleCheck {
 export interface FhirValidationReport {
   valid: boolean;
   base_fhir_r4_valid: boolean;
+  profile_preset: string;
   reference_target: string;
   resource_type: string;
   summary: {
@@ -26,6 +27,7 @@ export interface FhirValidationReport {
 
 export interface ValidationOptions {
   requireProfileMeta?: boolean;
+  profilePreset?: ProfilePresetId | string;
 }
 
 const E164_NG_REGEX = /^\+234[1-9]\d{9}$/;
@@ -34,7 +36,8 @@ const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}/;
 function validatePatientNode(
   patient: Record<string, unknown>,
   basePath: string,
-  requireProfileMeta: boolean
+  requireProfileMeta: boolean,
+  profilePreset: string
 ): FhirRuleCheck[] {
   const checks: FhirRuleCheck[] = [];
 
@@ -70,7 +73,7 @@ function validatePatientNode(
       title: "Nigerian Phone (+234) Omitted",
       path: `${basePath}.telecom`,
       message:
-        "No phone telecom present on Patient (allowed in Base FHIR R4; recommended when clinic captures patient phone).",
+        "No phone telecom present on Patient (allowed in Base FHIR R4 or NDPA anonymized mode).",
     });
   } else {
     const validPhone = phones.every((p) => E164_NG_REGEX.test(p));
@@ -116,23 +119,27 @@ function validatePatientNode(
   const meta = (patient.meta as { profile?: string[] } | undefined) ?? {};
   const profiles = Array.isArray(meta.profile) ? meta.profile : [];
   if (profiles.length > 0) {
+    const isExp = profiles.some((p) => p.includes("Nigeria-Core") || p.includes("NgPatient"));
     checks.push({
       rule_id: "NG-CORE-PROFILE-META",
       tier: "reference_advisory",
-      status: "pass",
-      title: "Reference Meta.profile Declared",
+      status: isExp ? "warn" : "pass",
+      title: "Profile Meta.profile Declared",
       path: `${basePath}.meta.profile`,
-      message: `Profile URI(s) declared: ${profiles.join(", ")}. Ensure exact match with digitalhealth-gov-ng/Nigeria-Core before strict server submission.`,
+      message: isExp
+        ? `Declared ${profiles[0]} (Experimental Nigeria-Core CI 0.0.0 build — not frozen).`
+        : `Profile URI(s) declared: ${profiles.join(", ")}.`,
     });
   } else {
+    const strict = requireProfileMeta || profilePreset === "nphcda_immunization_ig";
     checks.push({
       rule_id: "NG-CORE-PROFILE-META",
       tier: "reference_advisory",
-      status: requireProfileMeta ? "fail" : "warn",
+      status: strict ? "fail" : "warn",
       title: "Base FHIR R4 (Meta.profile Omitted)",
       path: `${basePath}.meta.profile`,
-      message: requireProfileMeta
-        ? "Meta.profile is required when require_profile_meta=true."
+      message: strict
+        ? "Meta.profile is required under strict/IG validation mode."
         : "Meta.profile intentionally omitted so resource validates as standard Base FHIR R4 without claiming unverified profile conformance.",
     });
   }
@@ -145,6 +152,7 @@ export function validateFhirPayload(
   options: ValidationOptions = {}
 ): FhirValidationReport {
   const requireProfileMeta = Boolean(options.requireProfileMeta);
+  const profilePreset = String(options.profilePreset ?? "base_r4");
   const resourceType = String(payload.resourceType ?? "Unknown");
   const checks: FhirRuleCheck[] = [];
   const referenceTarget = "https://github.com/digitalhealth-gov-ng/Nigeria-Core";
@@ -161,6 +169,7 @@ export function validateFhirPayload(
     return {
       valid: false,
       base_fhir_r4_valid: false,
+      profile_preset: profilePreset,
       reference_target: referenceTarget,
       resource_type: resourceType,
       summary: { pass: 0, warn: 0, fail: 1 },
@@ -178,25 +187,45 @@ export function validateFhirPayload(
   });
 
   if (resourceType === "Patient") {
-    checks.push(...validatePatientNode(payload, "Patient", requireProfileMeta));
+    checks.push(...validatePatientNode(payload, "Patient", requireProfileMeta, profilePreset));
   } else {
     const bundleType = String(payload.type ?? "");
+    const isIpsDoc = bundleType === "document";
     checks.push({
-      rule_id: "FHIR-BUNDLE-TRANSACTION",
+      rule_id: "FHIR-BUNDLE-TYPE",
       tier: "reference_advisory",
-      status: bundleType === "transaction" ? "pass" : "warn",
-      title: "Atomic Transaction Bundle",
+      status: bundleType === "transaction" || isIpsDoc ? "pass" : "warn",
+      title: isIpsDoc ? "IPS Document Bundle" : "Atomic Transaction Bundle",
       path: "Bundle.type",
-      message:
-        bundleType === "transaction"
-          ? "Bundle.type is 'transaction'."
-          : `Bundle.type is '${bundleType}'; atomic clinic submissions recommend 'transaction'.`,
+      message: isIpsDoc
+        ? "Bundle.type is 'document' (IPS Patient Summary structure)."
+        : bundleType === "transaction"
+        ? "Bundle.type is 'transaction'."
+        : `Bundle.type is '${bundleType}'; atomic clinic submissions recommend 'transaction' or 'document'.`,
     });
 
     const entries = Array.isArray(payload.entry)
       ? (payload.entry as Array<Record<string, unknown>>)
       : [];
     const fullUrls = new Set(entries.map((e) => String(e.fullUrl ?? "")).filter(Boolean));
+
+    if (isIpsDoc) {
+      const firstRes = (entries[0]?.resource ?? {}) as Record<string, unknown>;
+      const typeCodings =
+        (firstRes.type as { coding?: Array<{ code?: string }> } | undefined)?.coding ?? [];
+      const compOk =
+        firstRes.resourceType === "Composition" && typeCodings.some((c) => c.code === "60591-5");
+      checks.push({
+        rule_id: "IPS-COMPOSITION-ROOT",
+        tier: "base_fhir_r4",
+        status: compOk ? "pass" : "fail",
+        title: "IPS Composition Entry[0] (LOINC 60591-5)",
+        path: "Bundle.entry[0].resource",
+        message: compOk
+          ? "IPS Document anchored by Composition LOINC 60591-5."
+          : "IPS Document Bundles must start with a Composition coded LOINC 60591-5.",
+      });
+    }
 
     const patientEntries = entries
       .map((e, idx) => ({ idx, res: (e.resource ?? {}) as Record<string, unknown> }))
@@ -209,12 +238,17 @@ export function validateFhirPayload(
         status: "fail",
         title: "Patient Entry Present",
         path: "Bundle.entry",
-        message: "Transaction Bundle does not contain a Patient resource.",
+        message: "Bundle does not contain a Patient resource.",
       });
     } else {
       for (const p of patientEntries) {
         checks.push(
-          ...validatePatientNode(p.res, `Bundle.entry[${p.idx}].resource`, requireProfileMeta)
+          ...validatePatientNode(
+            p.res,
+            `Bundle.entry[${p.idx}].resource`,
+            requireProfileMeta,
+            profilePreset
+          )
         );
       }
     }
@@ -222,7 +256,7 @@ export function validateFhirPayload(
     const brokenRefs: string[] = [];
     entries.forEach((entry, idx) => {
       const res = (entry.resource ?? {}) as Record<string, unknown>;
-      for (const refField of ["subject", "patient", "encounter"]) {
+      for (const refField of ["subject", "patient", "encounter", "beneficiary"]) {
         const refObj = res[refField] as { reference?: string } | undefined;
         if (refObj?.reference?.startsWith("urn:uuid:") && !fullUrls.has(refObj.reference)) {
           brokenRefs.push(`entry[${idx}].${refField} -> ${refObj.reference}`);
@@ -238,9 +272,86 @@ export function validateFhirPayload(
       path: "Bundle.entry[*].reference",
       message:
         brokenRefs.length === 0
-          ? "All internal subject, patient, and encounter urn:uuid references resolve inside the Bundle."
+          ? "All internal subject, patient, encounter, and beneficiary urn:uuid references resolve inside the Bundle."
           : `Unresolved internal references: ${brokenRefs.join(", ")}`,
     });
+
+    const immEntries = entries
+      .map((e) => (e.resource ?? {}) as Record<string, unknown>)
+      .filter((res) => res.resourceType === "Immunization");
+    if (immEntries.length > 0 || profilePreset === "nphcda_immunization_ig") {
+      if (immEntries.length === 0) {
+        checks.push({
+          rule_id: "NPHCDA-IMM-PRESENCE",
+          tier: "reference_advisory",
+          status: "warn",
+          title: "NPHCDA-ImmunizationIG Event Presence",
+          path: "Bundle.entry",
+          message: "NPHCDA-ImmunizationIG preset selected, but Bundle contains no Immunization resource.",
+        });
+      } else {
+        const immOk = immEntries.every(
+          (im) =>
+            Boolean(im.occurrenceDateTime) &&
+            Boolean(
+              (im.vaccineCode as { text?: string; coding?: unknown[] } | undefined)?.text ||
+                (im.vaccineCode as { coding?: unknown[] } | undefined)?.coding?.length
+            )
+        );
+        checks.push({
+          rule_id: "NPHCDA-IMM-SCHEDULE",
+          tier: "base_fhir_r4",
+          status: immOk ? "pass" : "fail",
+          title: "NPHCDA Immunization Vaccine & Occurrence",
+          path: "Immunization.vaccineCode",
+          message: immOk
+            ? `${immEntries.length} Immunization event(s) carry vaccine coding/text and occurrenceDateTime.`
+            : "Immunization entry missing vaccineCode or occurrenceDateTime.",
+        });
+      }
+    }
+
+    const covEntries = entries
+      .map((e) => (e.resource ?? {}) as Record<string, unknown>)
+      .filter((res) => res.resourceType === "Coverage");
+    if (covEntries.length > 0) {
+      const covOk = covEntries.every(
+        (c) =>
+          Boolean(c.subscriberId) &&
+          Boolean((c.beneficiary as { reference?: string } | undefined)?.reference)
+      );
+      checks.push({
+        rule_id: "NHIA-COVERAGE-LINK",
+        tier: "base_fhir_r4",
+        status: covOk ? "pass" : "fail",
+        title: "NHIA Coverage Subscriber & Beneficiary",
+        path: "Coverage.subscriberId",
+        message: covOk
+          ? "NHIA Coverage includes subscriberId and Patient beneficiary link."
+          : "Coverage entry missing subscriberId or beneficiary reference.",
+      });
+    }
+
+    const consentEntries = entries
+      .map((e) => (e.resource ?? {}) as Record<string, unknown>)
+      .filter((res) => res.resourceType === "Consent");
+    if (consentEntries.length > 0) {
+      const consentOk = consentEntries.every(
+        (c) =>
+          Boolean(c.policyRule) &&
+          ["active", "inactive", "rejected"].includes(String(c.status ?? ""))
+      );
+      checks.push({
+        rule_id: "NDPA-2023-CONSENT",
+        tier: "reference_advisory",
+        status: consentOk ? "pass" : "fail",
+        title: "NDPA 2023 / GAID 2025 Consent Policy",
+        path: "Consent.policyRule",
+        message: consentOk
+          ? "FHIR Consent encodes NDPA 2023 / GAID 2025 Article 18 policyRule and explicit status."
+          : "Consent resource missing valid NDPA policyRule or status.",
+      });
+    }
 
     const vitalObs = entries
       .map((e) => (e.resource ?? {}) as Record<string, unknown>)
@@ -302,6 +413,7 @@ export function validateFhirPayload(
   return {
     valid: summary.fail === 0,
     base_fhir_r4_valid,
+    profile_preset: profilePreset,
     reference_target: referenceTarget,
     resource_type: resourceType,
     summary,

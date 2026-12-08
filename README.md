@@ -1,182 +1,79 @@
 # Nigeria FHIR Bridge
 
-An open-source, **100% deterministic HL7 FHIR R4 Middleware Translator & Developer Workbench** designed to help Nigerian clinics, Primary Health Centres (PHCs), and hospitals convert legacy EMR records into standardized HL7 FHIR R4 JSON aligned with Nigerian healthcare data conventions and referencing [`digitalhealth-gov-ng/Nigeria-Core`](https://github.com/digitalhealth-gov-ng/Nigeria-Core).
+**100% Deterministic, Zero-AI, Open-Source HL7 FHIR R4 Middleware, Offline Store-and-Forward Outbox & Developer Workbench for Nigerian Healthcare**
 
-> **Zero AI / Zero Paid API Keys:** Every normalization rule, batch CSV/JSON conversion, and FHIR schema check runs deterministically in local Python code with zero LLM dependencies and zero ongoing API costs.
-
----
-
-## HL7 FHIR R4 & Nigeria-Core Reference Alignment
-
-- **Base HL7 FHIR R4 by Default**: Generated `Patient`, `Encounter`, `Condition`, `Observation`, `DiagnosticReport`, `Immunization`, and `MedicationRequest` resources conform to Base HL7 FHIR R4/R4B schemas (`fhir.resources.R4B`).
-- **Configurable `Meta.profile` Tagging**: `Meta.profile` is **omitted by default** (`INCLUDE_PROFILE_META=false`) so strict FHIR servers never reject valid bundles due to unverified or evolving profile canonical URLs. Once you verify exact `StructureDefinition.url` values in [`digitalhealth-gov-ng/Nigeria-Core`](https://github.com/digitalhealth-gov-ng/Nigeria-Core), set `INCLUDE_PROFILE_META=true` and configure `NG_CORE_*_PROFILE` in `.env`.
-- **Nigerian Data Conventions**:
-  - **Phone Normalization (`+234XXXXXXXXXX`)**: Optional when omitted (`Patient.telecom` omitted cleanly); strips spaces, dashes, and parentheses; converts `0XXXXXXXXXX` and `234XXXXXXXXXX` into `+234XXXXXXXXXX`; strictly rejects garbage (`N/A`, `00000000000`, wrong length, multi-country traps); accepts standard mobile prefixes (`70`, `71`, `80`, `81`, `90`, `91`) cleanly while surfacing non-blocking warnings for valid 10-digit unusual/fixed-line numbers.
-  - **Explicit Day-First Dates (`YYYY-MM-DD`)**: Slash-separated dates strictly follow Nigerian day-first order (`DD/MM/YYYY`), alongside `DD-MM-YYYY` and `YYYY-MM-DD`, rejecting impossible calendar dates (`31/02/2024`) and future birth dates.
-  - **Identifiers & Geography**: Optional 11-digit NIMC **NIN** (`urn:oid:2.16.840.1.113883.3.9143.1`), local Hospital Folder ID (`MR`) scoped to the facility's **HFR code**, **LGA** mapped to `Address.district`, **State** mapped to `Address.state`, and `country: "NG"`.
+Nigeria FHIR Bridge translates messy clinic exports (CSV, OpenMRS, SORMAS, NHMIS/DHIS2, custom EMR JSON) into validated HL7 FHIR R4 transaction Bundles, IPS Patient Summaries with printable offline QR cards, NDPA 2023/GAID 2025 Consent & AuditEvents, NHIA insurance Coverage, and upward referrals—with **zero LLM SDKs, zero paid external API keys, and zero external service lock-in**.
 
 ---
 
-## Sandbox vs. Production Data Privacy Guidance
+## Key Capabilities
 
-> [!WARNING] **Never send real patient data (PHI/PII) to a public FHIR sandbox.**
-> By default (`ENVIRONMENT_MODE=sandbox`), `FHIR_BASE_URL` points to the public test server `https://hapi.fhir.org/baseR4`. Use **synthetic Nigerian placeholder records only** in sandbox mode.
->
-> For clinic or production use:
-> 1. Run a private local/on-premise FHIR server via `docker compose up --build` (or point `FHIR_BASE_URL` to your facility's protected HTTPS FHIR endpoint).
-> 2. Set `ENVIRONMENT_MODE=production` and terminate TLS behind an authenticated reverse proxy (API gateway / mTLS / SMART-on-FHIR).
-> 3. Disable external pushes completely for offline translation-only deployments by setting `ALLOW_EXTERNAL_SYNC=false`.
-
----
-
-## System Architecture
-
-```
-+----------------------------+       JSON / CSV         +-----------------------------------+
-|  Legacy Clinic EMR / CSV   | -----------------------> |      Nigeria FHIR Bridge          |
-|  (Custom Headers, 0803...) |                          |      (FastAPI + Pydantic v2)      |
-+----------------------------+                          |                                   |
-                                                        |  1. Upfront column_mapping Gate   |
-+----------------------------+                          |  2. Normalizers (+234, DD/MM/YYYY)|
-|  Developer Workbench (/)   | <---- HTML/JSON -------> |  3. fhir.resources R4B Mappers    |
-|  static/index.html         |                          |  4. Two-Tier FHIR Validator       |
-+----------------------------+                          +-----------------+-----------------+
-                                                                          |
-                                                        HTTP POST         | application/fhir+json
-                                                        (app/client.py)   |
-                                                                          v
-                                                        +-----------------------------------+
-                                                        |   Open-Source FHIR R4 Server      |
-                                                        |   - HAPI Sandbox (Synthetic Only) |
-                                                        |   - Private Docker HAPI FHIR R4   |
-                                                        +-----------------------------------+
-```
+- **Strict & Transparent Nigerian Normalizers**:
+  - E.164 mobile phone normalization (`+234XXXXXXXXXX`) with diagnostic warnings for fixed-line or omitted numbers and strict rejection of malformed digits.
+  - Day-first Nigerian date parsing (`DD/MM/YYYY`, `DD-MM-YYYY`, `YYYY-MM-DD`) rejecting impossible calendar dates (`31/02/2024`) and future birth dates.
+  - 36 Nigerian States + `FCT Abuja` normalizer, 11-digit NIMC NIN slicer, NHIA enrollee ID validator, ICD-10, and LOINC/UCUM clinical terminology mapping.
+- **Curated Nigerian EMR & Surveillance Presets (`mappings/`)**:
+  - One-click mapping templates for **OpenMRS FHIR2/Bahmni**, **SORMAS IDSR Surveillance**, and **NHMIS/DHIS2 PHC Registers**, plus automatic deterministic **DHIS2 / IDSR aggregate rollups** (malaria by age bracket, MUAC SAM/MAM screening, EPI antigen tallies).
+- **SQLite Offline Store-and-Forward Outbox (`app/queue.py`)**:
+  - Crash-safe local SQLite persistence queue for intermittent clinic connectivity, with exponential backoff retries (`pending` -> `retrying` -> `dispatched` / `dead_letter`).
+- **Patient-Mediated Exchange: IPS + Printable 40 mm x 40 mm QR Card**:
+  - `POST /api/v1/export/patient-summary` generates an HL7 **International Patient Summary (IPS)** Document Bundle (`Composition` LOINC `60591-5`) plus a compact `IPS-NG-V1` offline QR payload for paper immunization/discharge slips.
+- **NHIA Coverage, Upward Referrals & Optional HFR Lookup**:
+  - Maps NHIA enrollee plans to FHIR `Coverage`, upward clinic referrals to `ServiceRequest`, and supports optional FMOH Health Facility Registry (HFR) verification when `HFR_API_KEY` is configured (`https://hfr.fmohconnect.gov.ng/developers`).
+- **NDPA 2023 & GAID 2025 Privacy-by-Design (`app/privacy.py`)**:
+  - Deterministic salted `anonymize=true` de-identification, withdrawable FHIR `Consent` (including minor `<18` guardian verification advisories under GAID Article 18), and structured `AuditEvent` telemetry for 72-hour breach watch and citizen access logs.
+- **Profile Alignment Posture**:
+  - Defaults cleanly to **Base HL7 FHIR R4** (`profile_preset=base_r4`).
+  - Opt-in **`nphcda_immunization_ig`** preset (`NgImmPatient`, `NgImmImmunization`, `NgImmEncounter`).
+  - Experimental **`nigeria_core_experimental`** labeling for `digitalhealth-gov-ng/Nigeria-Core` (continuous build `0.0.0`).
 
 ---
 
-## Quickstart (Local Python 3.11+ & Docker)
+## Quick Start
 
-### Local Python
+### 1. Run Locally (Python 3.11+)
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate  # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-cp .env.example .env
-pytest -v
+pip install -e ".[dev]"
 uvicorn app.main:app --reload --port 8000
 ```
 
-### Docker Compose (Bridge + Local Private HAPI FHIR R4)
+Open `http://localhost:8000` for the web workbench or `http://localhost:8000/docs` for Swagger OpenAPI docs.
+
+### 2. Import Directly Inside Python
+
+```python
+from app import translate_visit_bundle
+
+bundle = translate_visit_bundle(
+    {
+        "facility_code": "NG-LA-HFR-00412",
+        "hospital_patient_id": "LGH/2026/08419",
+        "surname": "Adebayo",
+        "other_names": "Chinedu",
+        "gender": "M",
+        "date_of_birth": "14/08/1988",
+        "address_line": "14 Bode Thomas St",
+        "lga": "Surulere",
+        "state": "Lagos",
+        "encounter_date": "2026-10-15",
+        "visit_type": "outpatient",
+        "diagnosis_text": "Uncomplicated malaria",
+        "icd10_code": "B50.9",
+    },
+    anonymize=True,
+)
+```
+
+### 3. Synthetic 36-State + FCT Dataset CLI
 
 ```bash
+python -m app.generate_synthetic --count 37 --seed 42 --anonymize --output synthetic_ng_fhir.json
+```
+
+### 4. Run Tests & Dockerized HAPI FHIR Sandbox
+
+```bash
+pytest -v
 docker compose up --build
 ```
-
-- Workbench UI: **http://localhost:8000**
-- Interactive OpenAPI Docs: **http://localhost:8000/docs**
-- Local Private HAPI FHIR R4 Server: **http://localhost:8080/fhir**
-
----
-
-## End-to-End Sample Input & FHIR R4 Output
-
-### Sample Legacy Clinic Request (`POST /api/v1/translate/bundle`)
-
-```json
-{
-  "facility_code": "NG-LA-HFR-00412",
-  "hospital_patient_id": "LGH/2026/08419",
-  "nin": "28491038471",
-  "surname": "Adebayo",
-  "other_names": "Chinedu Oluwaseun",
-  "gender": "M",
-  "date_of_birth": "14/08/1988",
-  "phone_number": "0803 123 4567",
-  "address_line": "14 Bode Thomas Street",
-  "lga": "Surulere",
-  "state": "Lagos",
-  "encounter_date": "2026-10-14",
-  "visit_type": "outpatient",
-  "diagnosis_text": "Uncomplicated Plasmodium falciparum malaria",
-  "icd10_code": "B50.9",
-  "vitals": {
-    "temperature_c": 38.6,
-    "muac_cm": 27.4
-  },
-  "medications": [
-    {
-      "medication_name": "Artemether-Lumefantrine 20/120mg",
-      "dosage_text": "4 tablets twice daily after meals for 3 days",
-      "route": "Oral",
-      "frequency": "BID",
-      "duration_days": 3
-    }
-  ]
-}
-```
-
-### Resulting HL7 FHIR R4 Transaction Bundle Snippet
-
-```json
-{
-  "resourceType": "Bundle",
-  "type": "transaction",
-  "entry": [
-    {
-      "fullUrl": "urn:uuid:...",
-      "resource": {
-        "resourceType": "Patient",
-        "identifier": [
-          {
-            "use": "official",
-            "system": "urn:oid:2.16.840.1.113883.3.9143.1",
-            "value": "28491038471"
-          },
-          {
-            "use": "usual",
-            "system": "urn:ng:hfr:NG-LA-HFR-00412:patient-id",
-            "value": "LGH/2026/08419"
-          }
-        ],
-        "telecom": [{ "system": "phone", "value": "+2348031234567", "use": "mobile" }],
-        "gender": "male",
-        "birthDate": "1988-08-14",
-        "address": [
-          {
-            "line": ["14 Bode Thomas Street"],
-            "district": "Surulere",
-            "state": "Lagos",
-            "country": "NG"
-          }
-        ]
-      },
-      "request": {
-        "method": "POST",
-        "url": "Patient",
-        "ifNoneExist": "identifier=urn:ng:hfr:NG-LA-HFR-00412:patient-id|LGH/2026/08419"
-      }
-    }
-  ]
-}
-```
-
----
-
-## REST API Endpoints
-
-| Endpoint | Method | Purpose |
-| :--- | :--- | :--- |
-| `/health` | `GET` | Service status, `environment_mode`, `include_profile_meta`, and reference target |
-| `/api/v1/translate/patient` | `POST` | Translate demographics to HL7 FHIR R4 `Patient` |
-| `/api/v1/translate/bundle` | `POST` | Translate full visit (`Patient`, `Encounter`, `Condition`, `Observation`, `DiagnosticReport`, `Immunization`, `MedicationRequest`) |
-| `/api/v1/translate/batch` | `POST` | Convert up to 500 JSON records with upfront `column_mapping` validation and row-level diagnostics |
-| `/api/v1/translate/csv` | `POST` | Parse CSV clinic exports with upfront `column_mapping` checks and per-row `status`/`field`/`message`/`warnings` |
-| `/api/v1/validate/fhir` | `POST` | Two-tier validation: Base HL7 FHIR R4B schema + `digitalhealth-gov-ng/Nigeria-Core` reference advisories |
-| `/api/v1/sync/bundle` | `POST` | Translate and submit atomic Bundle to configured FHIR server with structured `OperationOutcome` errors |
-
----
-
-## License
-
-Released under the [MIT License](LICENSE).

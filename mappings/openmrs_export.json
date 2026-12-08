@@ -1,0 +1,28 @@
+{
+  "id": "openmrs",
+  "name": "OpenMRS FHIR2 / Bahmni Clinic Export",
+  "description": "Maps standard OpenMRS patient & encounter CSV extracts (Patient_Identifier, Family_Name, Given_Name, Concept_Diagnosis) into canonical Bridge fields.",
+  "source_system": "OpenMRS",
+  "column_mapping": {
+    "Facility_HFR_ID": "facility_code",
+    "Patient_Identifier": "hospital_patient_id",
+    "NIN_Number": "nin",
+    "Family_Name": "surname",
+    "Given_Name": "other_names",
+    "Gender": "gender",
+    "Birthdate": "date_of_birth",
+    "Phone_No": "phone_number",
+    "Address_1": "address_line",
+    "City_Village_LGA": "lga",
+    "State_Province": "state",
+    "Encounter_Datetime": "encounter_date",
+    "Visit_Type": "visit_type",
+    "Primary_Diagnosis": "diagnosis_text",
+    "ICD10_Concept": "icd10_code",
+    "BP_Systolic": "vitals.systolic_bp",
+    "BP_Diastolic": "vitals.diastolic_bp",
+    "Temp_C": "vitals.temperature_c",
+    "Weight_kg": "vitals.weight_kg"
+  },
+  "sample_csv": "Facility_HFR_ID,Patient_Identifier,NIN_Number,Family_Name,Given_Name,Gender,Birthdate,Phone_No,Address_1,City_Village_LGA,State_Province,Encounter_Datetime,Visit_Type,Primary_Diagnosis,ICD10_Concept,BP_Systolic,BP_Diastolic,Temp_C,Weight_kg\nNG-OY-HFR-00214,UCH/OMRS/2026/1042,41928374651,Ogunleye,Tunde Babatunde,M,09/04/1984,08052349876,12 Ring Road,Ibadan North,Oyo,2026-10-16,outpatient,Uncomplicated Plasmodium falciparum malaria,B50.9,122,78,38.4,71.2\nNG-EN-HFR-00118,UNTH/OMRS/2026/0881,,Nwosu,Chioma Grace,F,21/11/1992,08134456677,7 Independence Layout,Enugu North,Enugu,2026-10-16,outpatient,Acute upper respiratory infection,J06.9,116,74,37.6,64.0"
+}

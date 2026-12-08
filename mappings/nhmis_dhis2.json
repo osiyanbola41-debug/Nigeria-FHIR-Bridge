@@ -1,0 +1,28 @@
+{
+  "id": "nhmis_dhis2",
+  "name": "NHMIS / DHIS2 PHC Register Export",
+  "description": "Maps Nigerian Primary Healthcare Center (PHC) NHMIS register & DHIS2 Tracker exports (including MUAC nutrition & routine EPI visits).",
+  "source_system": "NHMIS / DHIS2",
+  "column_mapping": {
+    "HFR_Facility_Code": "facility_code",
+    "PHC_Card_No": "hospital_patient_id",
+    "NIMC_NIN": "nin",
+    "Client_Surname": "surname",
+    "Client_OtherNames": "other_names",
+    "Sex": "gender",
+    "DOB_DDMMYYYY": "date_of_birth",
+    "Caregiver_GSM": "phone_number",
+    "Settlement_Address": "address_line",
+    "LGA": "lga",
+    "State": "state",
+    "Clinic_Date": "encounter_date",
+    "Service_Point": "visit_type",
+    "Provisional_Diagnosis": "diagnosis_text",
+    "ICD10_Code": "icd10_code",
+    "Temp_Celsius": "vitals.temperature_c",
+    "Weight_kg": "vitals.weight_kg",
+    "MUAC_cm": "vitals.muac_cm",
+    "NHIA_ID": "nhia_enrollee_id"
+  },
+  "sample_csv": "HFR_Facility_Code,PHC_Card_No,NIMC_NIN,Client_Surname,Client_OtherNames,Sex,DOB_DDMMYYYY,Caregiver_GSM,Settlement_Address,LGA,State,Clinic_Date,Service_Point,Provisional_Diagnosis,ICD10_Code,Temp_Celsius,Weight_kg,MUAC_cm,NHIA_ID\nNG-KN-HFR-00108,PHC/TAR/2026/0512,,Danladi,Amina Musa,F,18/03/2024,07085550192,18 Unguwa Uku Quarters,Tarauni,Kano,2026-10-16,outpatient,Moderate acute malnutrition screening,E44.0,36.9,8.7,12.1,NHIA-KN-884120\nNG-KD-HFR-00211,PHC/ZNG/2026/0198,90128374650,Bello,Yusuf Abdullahi,M,02/09/2022,08091234567,6 Ahmadu Bello Way,Kaduna North,Kaduna,2026-10-16,outpatient,Uncomplicated malaria,B50.9,38.7,13.4,14.8,"
+}
