@@ -4,6 +4,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer as createViteServer } from "vite";
 import { translateLegacyRecord, type LegacyEncounterInput } from "./src/fhirMapper.ts";
+import { parseCsvRows, runBatchTranslation } from "./src/batchParser.ts";
+import { validateFhirPayload } from "./src/validator.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = 3000;
@@ -16,6 +18,7 @@ const REPO_FILE_LIST = [
   "app/config.py",
   "app/schemas.py",
   "app/mapper.py",
+  "app/validator.py",
   "app/client.py",
   "app/main.py",
   "static/index.html",
@@ -30,13 +33,13 @@ const REPO_FILE_LIST = [
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: "1mb" }));
+  app.use(express.json({ limit: "2mb" }));
 
   app.get("/health", (_req, res) => {
     res.json({
       status: "ok",
       service: "Nigeria FHIR Bridge",
-      version: "1.0.0",
+      version: "1.1.0",
       fhir_base_url: FHIR_BASE_URL,
       allow_external_sync: ALLOW_EXTERNAL_SYNC,
     });
@@ -60,6 +63,44 @@ async function startServer() {
     }
     res.setHeader("Content-Type", "application/fhir+json");
     res.json(result.bundleResource);
+  });
+
+  app.post("/api/v1/translate/batch", (req, res) => {
+    const body = req.body as {
+      records?: Record<string, unknown>[];
+      column_mapping?: Record<string, string>;
+    };
+    if (!Array.isArray(body?.records) || body.records.length === 0) {
+      res.status(422).json({ detail: "records must be a non-empty array." });
+      return;
+    }
+    if (body.records.length > 500) {
+      res.status(422).json({ detail: "Batch exceeds 500-row limit per request." });
+      return;
+    }
+    res.json(runBatchTranslation(body.records, body.column_mapping ?? {}));
+  });
+
+  app.post("/api/v1/translate/csv", (req, res) => {
+    const body = req.body as {
+      csv_text?: string;
+      column_mapping?: Record<string, string>;
+    };
+    if (!body?.csv_text || !body.csv_text.trim()) {
+      res.status(422).json({ detail: "csv_text cannot be empty." });
+      return;
+    }
+    const { rows } = parseCsvRows(body.csv_text);
+    if (rows.length === 0) {
+      res.status(422).json({ detail: "CSV input contains no data rows." });
+      return;
+    }
+    res.json(runBatchTranslation(rows, body.column_mapping ?? {}));
+  });
+
+  app.post("/api/v1/validate/fhir", (req, res) => {
+    const report = validateFhirPayload((req.body ?? {}) as Record<string, unknown>);
+    res.json(report);
   });
 
   app.post("/api/v1/sync/bundle", async (req, res) => {

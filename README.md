@@ -1,170 +1,87 @@
 # Nigeria FHIR Bridge
 
-An open-source, **100% deterministic HL7 FHIR R4 Middleware Translator & Sandbox UI** designed to help Nigerian clinics, Primary Health Centres (PHCs), and hospitals convert legacy EMR patient records into standardized HL7 FHIR R4 JSON aligned with the **Nigeria Digital-in-Health Initiative (NDHI)** and **Nigeria Core FHIR profiles**.
+An open-source, **100% deterministic HL7 FHIR R4 Middleware Translator & Developer Workbench** designed to help Nigerian clinics, Primary Health Centres (PHCs), and hospitals convert legacy EMR patient records into standardized HL7 FHIR R4 JSON aligned with the **Nigeria Digital-in-Health Initiative (NDHI)** and **Nigeria Core FHIR profiles**.
 
-> **Zero AI / Zero Paid API Keys:** Every mapping, normalization rule, and FHIR schema check runs deterministically in local Python code with zero LLM dependencies and zero ongoing API costs.
+> **Zero AI / Zero Paid API Keys:** Every mapping, normalization rule, batch conversion, and FHIR schema audit runs deterministically in local Python code with zero LLM dependencies and zero ongoing API costs.
 
 ---
 
-## Why Nigeria FHIR Bridge?
+## Key Developer Capabilities
 
-Across Nigeria, thousands of public and private clinics operate fragmented legacy EMRs, desktop databases, or spreadsheet-based registers with inconsistent formatting:
-- **Phone numbers** stored as `0803 123 4567`, `0701-234-5678`, or `234803...` instead of strict E.164 (`+2348031234567`).
-- **Dates of birth** recorded in `DD/MM/YYYY` alongside `YYYY-MM-DD`.
-- **Patient identifiers** split between local hospital folder numbers (`LGH/2026/08419`), Health Facility Registry (**HFR**) codes, and optional 11-digit **NIN** values.
-- **Addresses** structured around Nigerian **Local Government Areas (LGAs)** and **States**.
-
-**Nigeria FHIR Bridge** sits cleanly in front of legacy clinic exports as an open-source microservice, translating raw records into schema-validated HL7 FHIR R4 `Patient`, `Encounter`, and `Condition` resources packaged inside an atomic `Bundle` (`type: "transaction"`).
+- **Extended Nigerian Clinical Resource Mapping**:
+  - `Patient` (NIMC 11-digit NIN OID `urn:oid:2.16.840.1.113883.3.9143.1`, HFR facility folder ID `MR`, E.164 `+234` phone normalization, `DD/MM/YYYY` -> `YYYY-MM-DD`, LGA + State address)
+  - `Encounter` (`AMB` outpatient, `EMER` emergency, `IMP` inpatient)
+  - `Condition` (ICD-10 coding + encounter diagnosis)
+  - `Observation` — **Vital Signs** (Blood Pressure `85354-9`, Temp `8310-5` in `Cel`, Weight `29463-7` in `kg`, MUAC `56072-2` in `cm`)
+  - `Observation` + `DiagnosticReport` — **Laboratory Panels** (Malaria RDT, HbA1c, Fasting Blood Glucose, etc.)
+  - `Immunization` — **Nigeria EPI Vaccines** (CVX code, lot number, dose number)
+  - `MedicationRequest` — **Prescriptions** (dosage instructions, oral/IV route, frequency, duration)
+- **Batch CSV & JSON Converter with Custom Column Mapper**: Remap arbitrary hospital CSV exports (`Folder_No`, `GSM`, `DOB_DMY`, `MUAC_cm`) to canonical bridge fields without touching legacy database code (`POST /api/v1/translate/csv` & `POST /api/v1/translate/batch`).
+- **Nigeria Core FHIR R4 Schema Validator**: Rule-by-rule audit checking `fhir.resources` R4B schemas, Nigeria Core profiles, E.164 phones, LOINC vitals terminology, and `urn:uuid` bundle reference integrity (`POST /api/v1/validate/fhir`).
+- **Live Client Code Snippet Generator**: Built-in cURL, Python (`httpx`), and Node.js (`fetch`) snippets synced to your active payload.
 
 ---
 
 ## System Architecture
 
 ```
-+----------------------------+       JSON / REST        +-----------------------------------+
++----------------------------+       JSON / CSV         +-----------------------------------+
 |  Legacy Clinic EMR / CSV   | -----------------------> |      Nigeria FHIR Bridge          |
-|  (Folder ID, 0803..., LGA) |                          |      (FastAPI + Pydantic v2)      |
+|  (Custom Headers, 0803...) |                          |      (FastAPI + Pydantic v2)      |
 +----------------------------+                          |                                   |
-                                                        |  1. app/schemas.py                |
-+----------------------------+                          |     - E.164 Phone (+234...)       |
-|  Browser Tester UI (/)     | <---- HTML/JSON -------> |     - ISO-8601 Date & Gender      |
-|  static/index.html         |                          |     - NIN & ICD-10 Validation     |
-+----------------------------+                          |  2. app/mapper.py                 |
-                                                        |     - fhir.resources R4B Models   |
-                                                        |     - Atomic Transaction Bundle   |
+                                                        |  1. Column Remapper & Normalizer  |
++----------------------------+                          |  2. fhir.resources R4B Mappers    |
+|  Developer Workbench (/)   | <---- HTML/JSON -------> |     (Patient, Encounter, Vitals,  |
+|  static/index.html         |                          |      Labs, Immunization, Meds)    |
++----------------------------+                          |  3. Nigeria Core R4 Validator     |
                                                         +-----------------+-----------------+
                                                                           |
-                                                        HTTP POST         | Content-Type:
-                                                        (app/client.py)   | application/fhir+json
+                                                        HTTP POST         | application/fhir+json
                                                                           v
                                                         +-----------------------------------+
                                                         |   Open-Source FHIR R4 Server      |
                                                         |   - HAPI FHIR Sandbox / Docker    |
-                                                        |   - Returns OperationOutcome/Resp |
                                                         +-----------------------------------+
 ```
 
 ---
 
-## Quickstart (Local Python 3.11+)
+## Quickstart (Local Python 3.11+ & Docker)
+
+### Local Python
 
 ```bash
-# 1. Clone the repository
-git clone https://github.com/your-org/nigeria-fhir-bridge.git
-cd nigeria-fhir-bridge
-
-# 2. Create and activate a virtual environment
 python3 -m venv .venv
-source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-
-# 3. Install free open-source dependencies
+source .venv/bin/activate
 pip install -r requirements.txt
-
-# 4. Copy environment template
 cp .env.example .env
-
-# 5. Run the test suite
 pytest -v
-
-# 6. Start the FastAPI server & interactive web tester
 uvicorn app.main:app --reload --port 8000
 ```
 
-Open **http://localhost:8000** in your browser to use the interactive translator UI, or visit **http://localhost:8000/docs** for interactive OpenAPI/Swagger documentation.
-
----
-
-## Docker Quickstart (Bridge + Local HAPI FHIR R4 Server)
-
-Spin up both `nigeria-fhir-bridge` (port `8000`) and a full local open-source `hapiproject/hapi:latest` FHIR R4 server (port `8080`) with one command:
+### Docker Compose (Bridge + Local HAPI FHIR R4 Server)
 
 ```bash
 docker compose up --build
 ```
 
-Once HAPI FHIR passes its healthcheck (~45s on first boot), `nigeria-fhir-bridge` is available at **http://localhost:8000** and syncs directly to your local HAPI FHIR instance at `http://hapi-fhir:8080/fhir`.
+- Workbench UI: `http://localhost:8000`
+- Interactive OpenAPI Docs: `http://localhost:8000/docs`
+- Local HAPI FHIR R4 Server: `http://localhost:8080/fhir`
 
 ---
 
-## cURL API Examples
+## REST API Endpoints
 
-### 1. Translate Patient Demographics Only (`POST /api/v1/translate/patient`)
-
-```bash
-curl -s -X POST http://localhost:8000/api/v1/translate/patient \
-  -H "Content-Type: application/json" \
-  -d '{
-    "facility_code": "NG-LA-HFR-00412",
-    "hospital_patient_id": "LGH/2026/08419",
-    "nin": "28491038471",
-    "surname": "Adebayo",
-    "other_names": "Chinedu Oluwaseun",
-    "gender": "M",
-    "date_of_birth": "14/08/1988",
-    "phone_number": "0803 123 4567",
-    "address_line": "14 Bode Thomas Street",
-    "lga": "Surulere",
-    "state": "Lagos"
-  }' | python3 -m json.tool
-```
-
-### 2. Translate Full Clinic Visit to FHIR Transaction Bundle (`POST /api/v1/translate/bundle`)
-
-```bash
-curl -s -X POST http://localhost:8000/api/v1/translate/bundle \
-  -H "Content-Type: application/json" \
-  -d '{
-    "facility_code": "NG-LA-HFR-00412",
-    "hospital_patient_id": "LGH/2026/08419",
-    "nin": "28491038471",
-    "surname": "Adebayo",
-    "other_names": "Chinedu Oluwaseun",
-    "gender": "M",
-    "date_of_birth": "14/08/1988",
-    "phone_number": "0803 123 4567",
-    "address_line": "14 Bode Thomas Street",
-    "lga": "Surulere",
-    "state": "Lagos",
-    "encounter_date": "2026-10-14",
-    "visit_type": "outpatient",
-    "diagnosis_text": "Uncomplicated Plasmodium falciparum malaria",
-    "icd10_code": "B50.9"
-  }' | python3 -m json.tool
-```
-
-### 3. Translate & Sync to HAPI FHIR Server (`POST /api/v1/sync/bundle`)
-
-```bash
-curl -s -X POST http://localhost:8000/api/v1/sync/bundle \
-  -H "Content-Type: application/json" \
-  -d '{
-    "facility_code": "NG-LA-HFR-00412",
-    "hospital_patient_id": "LGH/2026/08419",
-    "surname": "Adebayo",
-    "other_names": "Chinedu Oluwaseun",
-    "gender": "M",
-    "date_of_birth": "14/08/1988",
-    "phone_number": "08031234567",
-    "address_line": "14 Bode Thomas Street",
-    "lga": "Surulere",
-    "state": "Lagos",
-    "encounter_date": "2026-10-14",
-    "visit_type": "outpatient",
-    "diagnosis_text": "Uncomplicated Plasmodium falciparum malaria",
-    "icd10_code": "B50.9"
-  }' | python3 -m json.tool
-```
-
----
-
-## Contributing New Nigeria Core FHIR Profiles
-
-We welcome contributions to expand coverage for additional NDHI / Nigeria Core FHIR profiles (such as **Immunization**, **Laboratory Observations**, **MedicationRequest**, and **AllergyIntolerance**):
-
-1. **Define Input Schema (`app/schemas.py`)**: Add a Pydantic model (e.g., `LegacyImmunizationRecord`) with deterministic validators for vaccine codes (CVX/SNOMED), lot numbers, and Nigerian date formats.
-2. **Implement Deterministic Mapper (`app/mapper.py`)**: Import the corresponding `fhir.resources.R4B` model (e.g., `from fhir.resources.R4B.immunization import Immunization`), attach the Nigeria Core `Meta.profile` URI, and link `patient` / `encounter` via deterministic `urn:uuid:...` references.
-3. **Expose Route (`app/main.py`)**: Add a dedicated endpoint (e.g., `POST /api/v1/translate/immunization`) returning `application/fhir+json`.
-4. **Add Unit Tests (`tests/test_mapper.py`)**: Verify valid records with `Model.model_validate(...)` and negative edge cases before opening a Pull Request.
+| Endpoint | Method | Purpose |
+| :--- | :--- | :--- |
+| `/health` | `GET` | Service status and active FHIR target |
+| `/api/v1/translate/patient` | `POST` | Translate demographics to FHIR R4 `Patient` |
+| `/api/v1/translate/bundle` | `POST` | Translate full clinical visit (Patient, Encounter, Condition, Vitals, Labs, Immunizations, Meds) to FHIR R4 transaction `Bundle` |
+| `/api/v1/translate/batch` | `POST` | Convert up to 500 JSON records with optional `column_mapping` |
+| `/api/v1/translate/csv` | `POST` | Parse raw CSV text + `column_mapping` into per-row FHIR Bundles |
+| `/api/v1/validate/fhir` | `POST` | Audit any FHIR R4 `Patient` or `Bundle` against Nigeria Core rules |
+| `/api/v1/sync/bundle` | `POST` | Translate and push atomic transaction `Bundle` to HAPI FHIR |
 
 ---
 

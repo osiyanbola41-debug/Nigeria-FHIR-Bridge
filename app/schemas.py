@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from datetime import date, datetime
 from enum import Enum
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -33,17 +33,11 @@ _GENDER_MAP = {
 _PHONE_DIGIT_RE = re.compile(r"[^\d+]")
 _NIN_RE = re.compile(r"^\d{11}$")
 _ICD10_RE = re.compile(r"^[A-TV-Z][0-9][0-9AB](?:\.[0-9A-TV-Z]{1,4})?$")
+_LOINC_RE = re.compile(r"^\d{1,7}-\d$")
 
 
 def normalize_nigerian_phone(raw_phone: str) -> str:
-    """Normalize Nigerian local/national phone numbers to strict E.164 (+234...).
-
-    Examples:
-        0803 123 4567  -> +2348031234567
-        0701-234-5678  -> +2347012345678
-        2348091112222  -> +2348091112222
-        +2348123456789 -> +2348123456789
-    """
+    """Normalize Nigerian local/national phone numbers to strict E.164 (+234...)."""
     cleaned = _PHONE_DIGIT_RE.sub("", raw_phone.strip())
     if not cleaned:
         raise ValueError("Phone number cannot be empty.")
@@ -111,7 +105,6 @@ def parse_encounter_datetime(raw_dt: str) -> str:
     if not text:
         raise ValueError("Encounter date cannot be empty.")
 
-    # Try full ISO-8601 datetime first
     iso_candidate = text.replace("Z", "+00:00")
     try:
         dt = datetime.fromisoformat(iso_candidate)
@@ -121,7 +114,6 @@ def parse_encounter_datetime(raw_dt: str) -> str:
     except ValueError:
         pass
 
-    # Fall back to DD/MM/YYYY HH:MM or pure date
     for fmt in ("%d/%m/%Y %H:%M", "%d/%m/%Y %H:%M:%S"):
         try:
             dt = datetime.strptime(text, fmt)
@@ -132,36 +124,89 @@ def parse_encounter_datetime(raw_dt: str) -> str:
     return parse_legacy_date(text, allow_future=True)
 
 
+class VitalSignsInput(BaseModel):
+    """Optional vital signs recorded during a Nigerian clinic visit."""
+
+    systolic_bp: Optional[float] = Field(default=None, ge=40, le=320, examples=[128])
+    diastolic_bp: Optional[float] = Field(default=None, ge=20, le=200, examples=[82])
+    temperature_c: Optional[float] = Field(default=None, ge=30.0, le=45.0, examples=[38.4])
+    weight_kg: Optional[float] = Field(default=None, gt=0.5, le=350.0, examples=[72.5])
+    muac_cm: Optional[float] = Field(
+        default=None,
+        ge=5.0,
+        le=60.0,
+        description="Mid-Upper Arm Circumference in cm (LOINC 56072-2).",
+        examples=[13.8],
+    )
+
+
+class LabResultInput(BaseModel):
+    """Legacy laboratory test result mapped to FHIR Observation + DiagnosticReport."""
+
+    test_name: str = Field(..., min_length=2, max_length=150, examples=["Malaria RDT (Pf)"])
+    loinc_code: Optional[str] = Field(default=None, examples=["70569-9"])
+    value: str = Field(..., min_length=1, max_length=100, examples=["Positive"])
+    unit: Optional[str] = Field(default=None, max_length=40, examples=["mg/dL"])
+    interpretation: Optional[str] = Field(
+        default=None,
+        description="Optional interpretation code or label (Normal, High, Low, Positive, Negative).",
+        examples=["Positive"],
+    )
+
+    @field_validator("loinc_code")
+    @classmethod
+    def validate_loinc(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if not _LOINC_RE.match(cleaned):
+            raise ValueError(f"Invalid LOINC code '{value}'. Expected numeric format like '70569-9'.")
+        return cleaned
+
+
+class ImmunizationInput(BaseModel):
+    """Legacy immunization/vaccination event aligned with Nigeria EPI schedules."""
+
+    vaccine_name: str = Field(..., min_length=2, max_length=150, examples=["Pentavalent (DTP-HepB-Hib)"])
+    vaccine_code: Optional[str] = Field(default=None, max_length=40, examples=["198"])
+    dose_number: Optional[int] = Field(default=None, ge=1, le=12, examples=[2])
+    lot_number: Optional[str] = Field(default=None, max_length=64, examples=["NG-EPI-2026-88B"])
+    administration_date: Optional[str] = Field(default=None, examples=["2026-10-14"])
+
+    @field_validator("administration_date")
+    @classmethod
+    def validate_admin_date(cls, value: Optional[str]) -> Optional[str]:
+        if value is None or not value.strip():
+            return None
+        return parse_encounter_datetime(value)
+
+
+class MedicationInput(BaseModel):
+    """Legacy prescription order mapped to FHIR MedicationRequest."""
+
+    medication_name: str = Field(..., min_length=2, max_length=180, examples=["Artemether-Lumefantrine 20/120mg"])
+    dosage_text: str = Field(..., min_length=2, max_length=250, examples=["4 tablets twice daily after meals for 3 days"])
+    route: Optional[str] = Field(default="Oral", max_length=60, examples=["Oral"])
+    frequency: Optional[str] = Field(default=None, max_length=80, examples=["BID (Twice Daily)"])
+    duration_days: Optional[int] = Field(default=None, ge=1, le=365, examples=[3])
+
+
 class LegacyPatientRecord(BaseModel):
     """Legacy Nigerian clinic/EMR patient demographic record."""
 
-    facility_code: str = Field(
-        ...,
-        min_length=2,
-        max_length=64,
-        description="Nigeria Health Facility Registry (HFR) facility identifier.",
-        examples=["NG-LA-HFR-00412"],
-    )
-    hospital_patient_id: str = Field(
-        ...,
-        min_length=1,
-        max_length=64,
-        description="Local clinic folder or medical record number.",
-        examples=["LGH/2026/08419"],
-    )
-    nin: Optional[str] = Field(
-        default=None,
-        description="Optional 11-digit National Identification Number (NIMC).",
-        examples=["28491038471"],
-    )
+    facility_code: str = Field(..., min_length=2, max_length=64, examples=["NG-LA-HFR-00412"])
+    hospital_patient_id: str = Field(..., min_length=1, max_length=64, examples=["LGH/2026/08419"])
+    nin: Optional[str] = Field(default=None, examples=["28491038471"])
     surname: str = Field(..., min_length=1, max_length=100, examples=["Adebayo"])
     other_names: str = Field(..., min_length=1, max_length=150, examples=["Chinedu Oluwaseun"])
     gender: str = Field(..., examples=["M"])
     date_of_birth: str = Field(..., examples=["14/08/1988"])
     phone_number: str = Field(..., examples=["08031234567"])
     address_line: str = Field(..., min_length=2, max_length=250, examples=["14 Bode Thomas Street, Surulere"])
-    lga: str = Field(..., min_length=2, max_length=100, description="Local Government Area", examples=["Surulere"])
-    state: str = Field(..., min_length=2, max_length=64, description="Nigerian State or FCT", examples=["Lagos"])
+    lga: str = Field(..., min_length=2, max_length=100, examples=["Surulere"])
+    state: str = Field(..., min_length=2, max_length=64, examples=["Lagos"])
 
     @field_validator("facility_code", "hospital_patient_id", "surname", "other_names", "address_line", "lga", "state")
     @classmethod
@@ -200,12 +245,16 @@ class LegacyPatientRecord(BaseModel):
 
 
 class LegacyEncounterRecord(LegacyPatientRecord):
-    """Legacy Nigerian clinic visit combining patient demographics, encounter, and diagnosis."""
+    """Legacy Nigerian clinic visit combining patient, encounter, diagnosis, vitals, labs, vaccines, and meds."""
 
     encounter_date: str = Field(..., examples=["2026-10-14"])
     visit_type: VisitType = Field(..., examples=["outpatient"])
     diagnosis_text: str = Field(..., min_length=2, max_length=300, examples=["Uncomplicated Plasmodium falciparum malaria"])
     icd10_code: Optional[str] = Field(default=None, examples=["B50.9"])
+    vitals: Optional[VitalSignsInput] = Field(default=None)
+    lab_results: List[LabResultInput] = Field(default_factory=list)
+    immunizations: List[ImmunizationInput] = Field(default_factory=list)
+    medications: List[MedicationInput] = Field(default_factory=list)
 
     @field_validator("visit_type", mode="before")
     @classmethod
@@ -242,3 +291,46 @@ class LegacyEncounterRecord(LegacyPatientRecord):
                 f"Invalid ICD-10 code '{value}'. Expected format such as 'B50.9' or 'I10'."
             )
         return cleaned
+
+
+class BatchTranslationRequest(BaseModel):
+    """Batch legacy export conversion request with optional custom EMR column mapping."""
+
+    records: List[Dict[str, Any]] = Field(..., min_length=1, max_length=500)
+    column_mapping: Dict[str, str] = Field(
+        default_factory=dict,
+        description="Optional mapping of legacy export column names to canonical bridge field names.",
+    )
+
+
+def apply_column_mapping(
+    raw_row: Dict[str, Any],
+    column_mapping: Dict[str, str],
+) -> Dict[str, Any]:
+    """Remap legacy column headers into canonical LegacyEncounterRecord structure.
+
+    Supports dotted nested keys such as 'vitals.temperature_c' or 'vitals.muac_cm'.
+    """
+    mapped: Dict[str, Any] = {}
+    for raw_key, raw_val in raw_row.items():
+        target_key = column_mapping.get(raw_key, raw_key)
+        if "." in target_key:
+            parent, child = target_key.split(".", 1)
+            nested = mapped.setdefault(parent, {})
+            if isinstance(nested, dict):
+                nested[child] = raw_val
+        else:
+            mapped[target_key] = raw_val
+
+    # Clean empty optional nested vitals strings
+    vitals = mapped.get("vitals")
+    if isinstance(vitals, dict):
+        cleaned_vitals = {
+            k: v for k, v in vitals.items() if v is not None and str(v).strip() != ""
+        }
+        if cleaned_vitals:
+            mapped["vitals"] = cleaned_vitals
+        else:
+            mapped.pop("vitals", None)
+
+    return mapped

@@ -12,13 +12,24 @@ from fhir.resources.R4B.codeableconcept import CodeableConcept
 from fhir.resources.R4B.coding import Coding
 from fhir.resources.R4B.condition import Condition
 from fhir.resources.R4B.contactpoint import ContactPoint
+from fhir.resources.R4B.diagnosticreport import DiagnosticReport
+from fhir.resources.R4B.dosage import Dosage
+from fhir.resources.R4B.duration import Duration
 from fhir.resources.R4B.encounter import Encounter
 from fhir.resources.R4B.humanname import HumanName
 from fhir.resources.R4B.identifier import Identifier
+from fhir.resources.R4B.immunization import Immunization, ImmunizationProtocolApplied
+from fhir.resources.R4B.medicationrequest import (
+    MedicationRequest,
+    MedicationRequestDispenseRequest,
+)
 from fhir.resources.R4B.meta import Meta
+from fhir.resources.R4B.observation import Observation, ObservationComponent
 from fhir.resources.R4B.patient import Patient
 from fhir.resources.R4B.period import Period
+from fhir.resources.R4B.quantity import Quantity
 from fhir.resources.R4B.reference import Reference
+from fhir.resources.R4B.timing import Timing
 
 from app.config import Settings, get_settings
 from app.schemas import LegacyEncounterRecord, LegacyPatientRecord, VisitType
@@ -29,9 +40,25 @@ _VISIT_TYPE_TO_ACT_CODE = {
     VisitType.INPATIENT: ("IMP", "inpatient encounter", "Inpatient Admission"),
 }
 
+_INTERPRETATION_MAP = {
+    "normal": ("N", "Normal"),
+    "n": ("N", "Normal"),
+    "high": ("H", "High"),
+    "h": ("H", "High"),
+    "low": ("L", "Low"),
+    "l": ("L", "Low"),
+    "positive": ("POS", "Positive"),
+    "pos": ("POS", "Positive"),
+    "negative": ("NEG", "Negative"),
+    "neg": ("NEG", "Negative"),
+}
+
 _NG_CORE_PATIENT_PROFILE = "https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-patient"
 _NG_CORE_ENCOUNTER_PROFILE = "https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-encounter"
 _NG_CORE_CONDITION_PROFILE = "https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-condition"
+_NG_CORE_OBSERVATION_PROFILE = "https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-observation"
+_NG_CORE_IMMUNIZATION_PROFILE = "https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-immunization"
+_NG_CORE_MEDICATION_PROFILE = "https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-medicationrequest"
 
 
 def _to_fhir_dict(resource: Any) -> Dict[str, Any]:
@@ -96,7 +123,6 @@ def build_patient_resource(
 
     given_names = [part for part in record.other_names.split(" ") if part]
     full_name = f"{record.other_names} {record.surname}".strip()
-
     formatted_address = f"{record.address_line}, {record.lga} LGA, {record.state}, Nigeria"
 
     return Patient(
@@ -150,11 +176,388 @@ def map_patient_to_fhir(
     return _to_fhir_dict(patient)
 
 
+def _vital_sign_category() -> List[CodeableConcept]:
+    return [
+        CodeableConcept(
+            coding=[
+                Coding(
+                    system="http://terminology.hl7.org/CodeSystem/observation-category",
+                    code="vital-signs",
+                    display="Vital Signs",
+                )
+            ]
+        )
+    ]
+
+
+def _build_vital_observations(
+    record: LegacyEncounterRecord,
+    patient_ref: str,
+    encounter_ref: str,
+    encounter_uuid: str,
+    full_name: str,
+) -> List[BundleEntry]:
+    if not record.vitals:
+        return []
+
+    entries: List[BundleEntry] = []
+    v = record.vitals
+
+    if v.systolic_bp is not None or v.diastolic_bp is not None:
+        components: List[ObservationComponent] = []
+        if v.systolic_bp is not None:
+            components.append(
+                ObservationComponent(
+                    code=CodeableConcept(
+                        coding=[
+                            Coding(
+                                system="http://loinc.org",
+                                code="8480-6",
+                                display="Systolic blood pressure",
+                            )
+                        ]
+                    ),
+                    valueQuantity=Quantity(
+                        value=v.systolic_bp,
+                        unit="mmHg",
+                        system="http://unitsofmeasure.org",
+                        code="mm[Hg]",
+                    ),
+                )
+            )
+        if v.diastolic_bp is not None:
+            components.append(
+                ObservationComponent(
+                    code=CodeableConcept(
+                        coding=[
+                            Coding(
+                                system="http://loinc.org",
+                                code="8462-4",
+                                display="Diastolic blood pressure",
+                            )
+                        ]
+                    ),
+                    valueQuantity=Quantity(
+                        value=v.diastolic_bp,
+                        unit="mmHg",
+                        system="http://unitsofmeasure.org",
+                        code="mm[Hg]",
+                    ),
+                )
+            )
+
+        bp_obs = Observation(
+            meta=Meta(profile=[_NG_CORE_OBSERVATION_PROFILE]),
+            status="final",
+            category=_vital_sign_category(),
+            code=CodeableConcept(
+                coding=[
+                    Coding(
+                        system="http://loinc.org",
+                        code="85354-9",
+                        display="Blood pressure panel with all children optional",
+                    )
+                ],
+                text="Blood Pressure",
+            ),
+            subject=Reference(reference=patient_ref, display=full_name),
+            encounter=Reference(reference=encounter_ref),
+            effectiveDateTime=record.encounter_date,
+            component=components,
+        )
+        bp_uuid = _deterministic_uuid(f"vital-bp:{encounter_uuid}")
+        entries.append(
+            BundleEntry(
+                fullUrl=f"urn:uuid:{bp_uuid}",
+                resource=bp_obs,
+                request=BundleEntryRequest(method="POST", url="Observation"),
+            )
+        )
+
+    scalar_vitals = [
+        (
+            "temp",
+            v.temperature_c,
+            "8310-5",
+            "Body temperature",
+            "Body Temperature",
+            "Cel",
+            "Cel",
+        ),
+        (
+            "weight",
+            v.weight_kg,
+            "29463-7",
+            "Body weight",
+            "Body Weight",
+            "kg",
+            "kg",
+        ),
+        (
+            "muac",
+            v.muac_cm,
+            "56072-2",
+            "Circumference Mid upper arm - right",
+            "Mid-Upper Arm Circumference (MUAC)",
+            "cm",
+            "cm",
+        ),
+    ]
+
+    for key, val, loinc, loinc_display, text, unit_label, ucum in scalar_vitals:
+        if val is None:
+            continue
+        obs = Observation(
+            meta=Meta(profile=[_NG_CORE_OBSERVATION_PROFILE]),
+            status="final",
+            category=_vital_sign_category(),
+            code=CodeableConcept(
+                coding=[
+                    Coding(
+                        system="http://loinc.org",
+                        code=loinc,
+                        display=loinc_display,
+                    )
+                ],
+                text=text,
+            ),
+            subject=Reference(reference=patient_ref, display=full_name),
+            encounter=Reference(reference=encounter_ref),
+            effectiveDateTime=record.encounter_date,
+            valueQuantity=Quantity(
+                value=val,
+                unit=unit_label,
+                system="http://unitsofmeasure.org",
+                code=ucum,
+            ),
+        )
+        obs_uuid = _deterministic_uuid(f"vital-{key}:{encounter_uuid}")
+        entries.append(
+            BundleEntry(
+                fullUrl=f"urn:uuid:{obs_uuid}",
+                resource=obs,
+                request=BundleEntryRequest(method="POST", url="Observation"),
+            )
+        )
+
+    return entries
+
+
+def _build_lab_entries(
+    record: LegacyEncounterRecord,
+    patient_ref: str,
+    encounter_ref: str,
+    encounter_uuid: str,
+    full_name: str,
+) -> List[BundleEntry]:
+    if not record.lab_results:
+        return []
+
+    entries: List[BundleEntry] = []
+    result_refs: List[Reference] = []
+
+    for idx, lab in enumerate(record.lab_results):
+        codings: List[Coding] = []
+        if lab.loinc_code:
+            codings.append(
+                Coding(
+                    system="http://loinc.org",
+                    code=lab.loinc_code,
+                    display=lab.test_name,
+                )
+            )
+
+        interp_concepts: List[CodeableConcept] | None = None
+        if lab.interpretation:
+            norm_key = lab.interpretation.strip().lower()
+            code, display = _INTERPRETATION_MAP.get(norm_key, ("IND", lab.interpretation.strip()))
+            interp_concepts = [
+                CodeableConcept(
+                    coding=[
+                        Coding(
+                            system="http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation",
+                            code=code,
+                            display=display,
+                        )
+                    ],
+                    text=lab.interpretation.strip(),
+                )
+            ]
+
+        obs_kwargs: Dict[str, Any] = {
+            "meta": Meta(profile=[_NG_CORE_OBSERVATION_PROFILE]),
+            "status": "final",
+            "category": [
+                CodeableConcept(
+                    coding=[
+                        Coding(
+                            system="http://terminology.hl7.org/CodeSystem/observation-category",
+                            code="laboratory",
+                            display="Laboratory",
+                        )
+                    ]
+                )
+            ],
+            "code": CodeableConcept(coding=codings if codings else None, text=lab.test_name),
+            "subject": Reference(reference=patient_ref, display=full_name),
+            "encounter": Reference(reference=encounter_ref),
+            "effectiveDateTime": record.encounter_date,
+            "interpretation": interp_concepts,
+        }
+
+        try:
+            numeric_val = float(lab.value)
+            obs_kwargs["valueQuantity"] = Quantity(
+                value=numeric_val,
+                unit=lab.unit or "1",
+                system="http://unitsofmeasure.org" if lab.unit else None,
+                code=lab.unit,
+            )
+        except ValueError:
+            obs_kwargs["valueString"] = lab.value
+
+        obs = Observation(**obs_kwargs)
+        obs_uuid = _deterministic_uuid(f"lab:{encounter_uuid}:{idx}:{lab.test_name}")
+        obs_ref = f"urn:uuid:{obs_uuid}"
+        result_refs.append(Reference(reference=obs_ref, display=lab.test_name))
+        entries.append(
+            BundleEntry(
+                fullUrl=obs_ref,
+                resource=obs,
+                request=BundleEntryRequest(method="POST", url="Observation"),
+            )
+        )
+
+    report = DiagnosticReport(
+        status="final",
+        category=[
+            CodeableConcept(
+                coding=[
+                    Coding(
+                        system="http://terminology.hl7.org/CodeSystem/v2-0074",
+                        code="LAB",
+                        display="Laboratory",
+                    )
+                ]
+            )
+        ],
+        code=CodeableConcept(text="Clinic Laboratory Diagnostic Panel"),
+        subject=Reference(reference=patient_ref, display=full_name),
+        encounter=Reference(reference=encounter_ref),
+        effectiveDateTime=record.encounter_date,
+        result=result_refs,
+    )
+    report_uuid = _deterministic_uuid(f"diagnostic-report:{encounter_uuid}")
+    entries.append(
+        BundleEntry(
+            fullUrl=f"urn:uuid:{report_uuid}",
+            resource=report,
+            request=BundleEntryRequest(method="POST", url="DiagnosticReport"),
+        )
+    )
+
+    return entries
+
+
+def _build_immunization_entries(
+    record: LegacyEncounterRecord,
+    patient_ref: str,
+    encounter_ref: str,
+    encounter_uuid: str,
+    full_name: str,
+) -> List[BundleEntry]:
+    entries: List[BundleEntry] = []
+    for idx, imm in enumerate(record.immunizations):
+        codings: List[Coding] = []
+        if imm.vaccine_code:
+            codings.append(
+                Coding(
+                    system="http://hl7.org/fhir/sid/cvx",
+                    code=imm.vaccine_code,
+                    display=imm.vaccine_name,
+                )
+            )
+        immunization = Immunization(
+            meta=Meta(profile=[_NG_CORE_IMMUNIZATION_PROFILE]),
+            status="completed",
+            vaccineCode=CodeableConcept(
+                coding=codings if codings else None,
+                text=imm.vaccine_name,
+            ),
+            patient=Reference(reference=patient_ref, display=full_name),
+            encounter=Reference(reference=encounter_ref),
+            occurrenceDateTime=imm.administration_date or record.encounter_date,
+            lotNumber=imm.lot_number,
+            protocolApplied=(
+                [ImmunizationProtocolApplied(doseNumberPositiveInt=imm.dose_number)]
+                if imm.dose_number is not None
+                else None
+            ),
+        )
+        imm_uuid = _deterministic_uuid(f"immunization:{encounter_uuid}:{idx}:{imm.vaccine_name}")
+        entries.append(
+            BundleEntry(
+                fullUrl=f"urn:uuid:{imm_uuid}",
+                resource=immunization,
+                request=BundleEntryRequest(method="POST", url="Immunization"),
+            )
+        )
+    return entries
+
+
+def _build_medication_entries(
+    record: LegacyEncounterRecord,
+    patient_ref: str,
+    encounter_ref: str,
+    encounter_uuid: str,
+    full_name: str,
+) -> List[BundleEntry]:
+    entries: List[BundleEntry] = []
+    for idx, med in enumerate(record.medications):
+        dosage = Dosage(
+            text=med.dosage_text,
+            route=CodeableConcept(text=med.route) if med.route else None,
+            timing=Timing(code=CodeableConcept(text=med.frequency)) if med.frequency else None,
+        )
+        dispense = (
+            MedicationRequestDispenseRequest(
+                expectedSupplyDuration=Duration(
+                    value=med.duration_days,
+                    unit="days",
+                    system="http://unitsofmeasure.org",
+                    code="d",
+                )
+            )
+            if med.duration_days is not None
+            else None
+        )
+        med_req = MedicationRequest(
+            meta=Meta(profile=[_NG_CORE_MEDICATION_PROFILE]),
+            status="active",
+            intent="order",
+            medicationCodeableConcept=CodeableConcept(text=med.medication_name),
+            subject=Reference(reference=patient_ref, display=full_name),
+            encounter=Reference(reference=encounter_ref),
+            authoredOn=record.encounter_date,
+            dosageInstruction=[dosage],
+            dispenseRequest=dispense,
+        )
+        med_uuid = _deterministic_uuid(f"medication:{encounter_uuid}:{idx}:{med.medication_name}")
+        entries.append(
+            BundleEntry(
+                fullUrl=f"urn:uuid:{med_uuid}",
+                resource=med_req,
+                request=BundleEntryRequest(method="POST", url="MedicationRequest"),
+            )
+        )
+    return entries
+
+
 def map_encounter_bundle(
     record: LegacyEncounterRecord,
     settings: Settings | None = None,
 ) -> Dict[str, Any]:
-    """Translate patient, encounter, and diagnosis into a FHIR R4 transaction Bundle."""
+    """Translate patient, encounter, diagnosis, vitals, labs, immunizations, and meds into a FHIR R4 Bundle."""
     cfg = settings or get_settings()
     patient = build_patient_resource(record, settings=cfg)
 
@@ -255,35 +658,46 @@ def map_encounter_bundle(
 
     facility_patient_system = f"urn:ng:hfr:{record.facility_code}:patient-id"
 
-    bundle = Bundle(
-        type="transaction",
-        entry=[
-            BundleEntry(
-                fullUrl=patient_ref,
-                resource=patient,
-                request=BundleEntryRequest(
-                    method="POST",
-                    url="Patient",
-                    ifNoneExist=f"identifier={facility_patient_system}|{record.hospital_patient_id}",
-                ),
+    entries: List[BundleEntry] = [
+        BundleEntry(
+            fullUrl=patient_ref,
+            resource=patient,
+            request=BundleEntryRequest(
+                method="POST",
+                url="Patient",
+                ifNoneExist=f"identifier={facility_patient_system}|{record.hospital_patient_id}",
             ),
-            BundleEntry(
-                fullUrl=encounter_ref,
-                resource=encounter,
-                request=BundleEntryRequest(
-                    method="POST",
-                    url="Encounter",
-                ),
+        ),
+        BundleEntry(
+            fullUrl=encounter_ref,
+            resource=encounter,
+            request=BundleEntryRequest(
+                method="POST",
+                url="Encounter",
             ),
-            BundleEntry(
-                fullUrl=f"urn:uuid:{condition_uuid}",
-                resource=condition,
-                request=BundleEntryRequest(
-                    method="POST",
-                    url="Condition",
-                ),
+        ),
+        BundleEntry(
+            fullUrl=f"urn:uuid:{condition_uuid}",
+            resource=condition,
+            request=BundleEntryRequest(
+                method="POST",
+                url="Condition",
             ),
-        ],
+        ),
+    ]
+
+    entries.extend(
+        _build_vital_observations(record, patient_ref, encounter_ref, encounter_uuid, full_name)
+    )
+    entries.extend(
+        _build_lab_entries(record, patient_ref, encounter_ref, encounter_uuid, full_name)
+    )
+    entries.extend(
+        _build_immunization_entries(record, patient_ref, encounter_ref, encounter_uuid, full_name)
+    )
+    entries.extend(
+        _build_medication_entries(record, patient_ref, encounter_ref, encounter_uuid, full_name)
     )
 
+    bundle = Bundle(type="transaction", entry=entries)
     return _to_fhir_dict(bundle)

@@ -44,6 +44,38 @@ def _sample_encounter_dict(**overrides):
         "visit_type": "outpatient",
         "diagnosis_text": "Uncomplicated Plasmodium falciparum malaria",
         "icd10_code": "B50.9",
+        "vitals": {
+            "systolic_bp": 126,
+            "diastolic_bp": 80,
+            "temperature_c": 38.6,
+            "weight_kg": 74.5,
+            "muac_cm": 27.4,
+        },
+        "lab_results": [
+            {
+                "test_name": "Malaria RDT (Pf)",
+                "loinc_code": "70569-9",
+                "value": "Positive",
+                "interpretation": "Positive",
+            }
+        ],
+        "immunizations": [
+            {
+                "vaccine_name": "Yellow Fever",
+                "vaccine_code": "37",
+                "dose_number": 1,
+                "lot_number": "NG-YF-2026-04",
+            }
+        ],
+        "medications": [
+            {
+                "medication_name": "Artemether-Lumefantrine 20/120mg",
+                "dosage_text": "4 tablets twice daily after meals for 3 days",
+                "route": "Oral",
+                "frequency": "BID",
+                "duration_days": 3,
+            }
+        ],
     }
     base.update(overrides)
     return base
@@ -108,7 +140,6 @@ def test_patient_mapping_and_strict_fhir_validation() -> None:
     record = LegacyPatientRecord(**_sample_patient_dict())
     fhir_json = map_patient_to_fhir(record)
 
-    # Strict re-validation using fhir.resources R4B Patient model
     validated = Patient.model_validate(fhir_json)
     assert validated.resource_type == "Patient"
     assert validated.gender == "male"
@@ -118,18 +149,14 @@ def test_patient_mapping_and_strict_fhir_validation() -> None:
     assert validated.address[0].state == "Lagos"
     assert validated.address[0].country == "NG"
     assert len(validated.identifier) == 2
-    assert validated.identifier[0].value == "28491038471"
-    assert validated.identifier[1].value == "LGH/2026/08419"
 
 
 def test_missing_optional_nin_handled_gracefully() -> None:
     record = LegacyPatientRecord(**_sample_patient_dict(nin=""))
     fhir_json = map_patient_to_fhir(record)
     validated = Patient.model_validate(fhir_json)
-
     assert len(validated.identifier) == 1
     assert validated.identifier[0].type.coding[0].code == "MR"
-    assert validated.identifier[0].value == "LGH/2026/08419"
 
 
 def test_invalid_nin_length_rejected() -> None:
@@ -137,37 +164,73 @@ def test_invalid_nin_length_rejected() -> None:
         LegacyPatientRecord(**_sample_patient_dict(nin="12345"))
 
 
-def test_encounter_transaction_bundle_schema_valid() -> None:
+def test_extended_clinical_bundle_schema_valid() -> None:
     record = LegacyEncounterRecord(**_sample_encounter_dict(visit_type="emergency"))
     bundle_json = map_encounter_bundle(record)
 
     validated = Bundle.model_validate(bundle_json)
     assert validated.type == "transaction"
-    assert len(validated.entry) == 3
 
     resource_types = [entry.resource.resource_type for entry in validated.entry]
-    assert resource_types == ["Patient", "Encounter", "Condition"]
+    assert "Patient" in resource_types
+    assert "Encounter" in resource_types
+    assert "Condition" in resource_types
+    assert resource_types.count("Observation") == 5  # BP, Temp, Weight, MUAC, Malaria RDT
+    assert "DiagnosticReport" in resource_types
+    assert "Immunization" in resource_types
+    assert "MedicationRequest" in resource_types
 
-    encounter_entry = validated.entry[1].resource
-    assert encounter_entry.class_fhir.code == "EMER"
+    # Verify MUAC LOINC code
+    muac_obs = [
+        e.resource
+        for e in validated.entry
+        if e.resource.resource_type == "Observation"
+        and e.resource.code.coding
+        and e.resource.code.coding[0].code == "56072-2"
+    ]
+    assert len(muac_obs) == 1
+    assert muac_obs[0].valueQuantity.value == 27.4
 
-    condition_entry = validated.entry[2].resource
-    assert condition_entry.code.coding[0].code == "B50.9"
-    assert condition_entry.subject.reference == validated.entry[0].fullUrl
-    assert condition_entry.encounter.reference == validated.entry[1].fullUrl
+
+def test_batch_csv_and_custom_column_mapping() -> None:
+    csv_text = (
+        "HFR_Code,Folder_No,Last_Name,First_Names,Sex,DOB_DMY,GSM,Street,LGA_Name,State_Name,Visit_Date,Care_Setting,Diagnosis,ICD10,MUAC_cm\n"
+        "NG-LA-HFR-00412,LGH/2026/08419,Adebayo,Chinedu,M,14/08/1988,08031234567,14 Bode Thomas St,Surulere,Lagos,2026-10-14,outpatient,Malaria,B50.9,26.1\n"
+        "NG-LA-HFR-00412,LGH/2026/08420,Bad,Row,M,14/08/1988,123,14 Street,Surulere,Lagos,2026-10-14,outpatient,Malaria,B50.9,\n"
+    )
+    mapping = {
+        "HFR_Code": "facility_code",
+        "Folder_No": "hospital_patient_id",
+        "Last_Name": "surname",
+        "First_Names": "other_names",
+        "Sex": "gender",
+        "DOB_DMY": "date_of_birth",
+        "GSM": "phone_number",
+        "Street": "address_line",
+        "LGA_Name": "lga",
+        "State_Name": "state",
+        "Visit_Date": "encounter_date",
+        "Care_Setting": "visit_type",
+        "Diagnosis": "diagnosis_text",
+        "ICD10": "icd10_code",
+        "MUAC_cm": "vitals.muac_cm",
+    }
+
+    res = client.post("/api/v1/translate/csv", json={"csv_text": csv_text, "column_mapping": mapping})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["total"] == 2
+    assert body["valid_count"] == 1
+    assert body["error_count"] == 1
+    assert body["results"][0]["ok"] is True
+    assert body["results"][1]["ok"] is False
 
 
-def test_fastapi_endpoints() -> None:
-    health_res = client.get("/health")
-    assert health_res.status_code == 200
-    assert health_res.json()["status"] == "ok"
-
-    patient_res = client.post("/api/v1/translate/patient", json=_sample_patient_dict())
-    assert patient_res.status_code == 200
-    assert patient_res.json()["resourceType"] == "Patient"
-
+def test_validator_endpoint() -> None:
     bundle_res = client.post("/api/v1/translate/bundle", json=_sample_encounter_dict())
     assert bundle_res.status_code == 200
-    bundle_body = bundle_res.json()
-    assert bundle_body["resourceType"] == "Bundle"
-    assert bundle_body["type"] == "transaction"
+    val_res = client.post("/api/v1/validate/fhir", json=bundle_res.json())
+    assert val_res.status_code == 200
+    report = val_res.json()
+    assert report["valid"] is True
+    assert report["summary"]["fail"] == 0

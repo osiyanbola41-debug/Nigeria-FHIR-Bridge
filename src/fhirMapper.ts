@@ -1,5 +1,37 @@
 export type VisitType = "outpatient" | "emergency" | "inpatient";
 
+export interface VitalSignsInput {
+  systolic_bp?: number | null;
+  diastolic_bp?: number | null;
+  temperature_c?: number | null;
+  weight_kg?: number | null;
+  muac_cm?: number | null;
+}
+
+export interface LabResultInput {
+  test_name: string;
+  loinc_code?: string | null;
+  value: string;
+  unit?: string | null;
+  interpretation?: string | null;
+}
+
+export interface ImmunizationInput {
+  vaccine_name: string;
+  vaccine_code?: string | null;
+  dose_number?: number | null;
+  lot_number?: string | null;
+  administration_date?: string | null;
+}
+
+export interface MedicationInput {
+  medication_name: string;
+  dosage_text: string;
+  route?: string | null;
+  frequency?: string | null;
+  duration_days?: number | null;
+}
+
 export interface LegacyEncounterInput {
   facility_code: string;
   hospital_patient_id: string;
@@ -16,6 +48,10 @@ export interface LegacyEncounterInput {
   visit_type: VisitType;
   diagnosis_text: string;
   icd10_code?: string | null;
+  vitals?: VitalSignsInput | null;
+  lab_results?: LabResultInput[];
+  immunizations?: ImmunizationInput[];
+  medications?: MedicationInput[];
 }
 
 export interface ValidationCheckItem {
@@ -51,7 +87,21 @@ const VISIT_TYPE_MAP: Record<VisitType, { code: string; display: string; label: 
   inpatient: { code: "IMP", display: "inpatient encounter", label: "Inpatient Admission" },
 };
 
+const INTERPRETATION_MAP: Record<string, { code: string; display: string }> = {
+  normal: { code: "N", display: "Normal" },
+  n: { code: "N", display: "Normal" },
+  high: { code: "H", display: "High" },
+  h: { code: "H", display: "High" },
+  low: { code: "L", display: "Low" },
+  l: { code: "L", display: "Low" },
+  positive: { code: "POS", display: "Positive" },
+  pos: { code: "POS", display: "Positive" },
+  negative: { code: "NEG", display: "Negative" },
+  neg: { code: "NEG", display: "Negative" },
+};
+
 const ICD10_REGEX = /^[A-TV-Z][0-9][0-9AB](?:\.[0-9A-TV-Z]{1,4})?$/;
+const LOINC_REGEX = /^\d{1,7}-\d$/;
 
 export const DEFAULT_NIN_OID = "urn:oid:2.16.840.1.113883.3.9143.1";
 export const DEFAULT_HFR_URI = "https://hfr.health.gov.ng";
@@ -134,7 +184,6 @@ export function parseLegacyDate(rawDate: string, allowFuture = false): string {
 }
 
 export function deterministicUuid(seed: string): string {
-  // Deterministic FNV-1a-derived UUIDv5-style identifier for reproducible bundle internal references
   let h1 = 0x811c9dc5;
   let h2 = 0x811c9dc5 ^ 0x9e3779b9;
   let h3 = 0x811c9dc5 ^ 0x85ebca6b;
@@ -166,6 +215,7 @@ export function translateLegacyRecord(input: LegacyEncounterInput): TranslationO
   const lga = clean(input.lga);
   const state = clean(input.state);
   const diagnosisText = clean(input.diagnosis_text);
+  const visitType = (clean(input.visit_type).toLowerCase() || "outpatient") as VisitType;
 
   if (facilityCode.length < 2) errors.push("facility_code is required.");
   if (!hospitalPatientId) errors.push("hospital_patient_id is required.");
@@ -175,6 +225,9 @@ export function translateLegacyRecord(input: LegacyEncounterInput): TranslationO
   if (lga.length < 2) errors.push("lga is required.");
   if (state.length < 2) errors.push("state is required.");
   if (diagnosisText.length < 2) errors.push("diagnosis_text is required.");
+  if (!VISIT_TYPE_MAP[visitType]) {
+    errors.push(`Invalid visit_type '${input.visit_type}'. Expected outpatient, emergency, or inpatient.`);
+  }
 
   let nin: string | null = null;
   const rawNin = (input.nin ?? "").replace(/[\s-]/g, "");
@@ -188,28 +241,28 @@ export function translateLegacyRecord(input: LegacyEncounterInput): TranslationO
 
   let normalizedGender: "male" | "female" | "other" | "unknown" = "unknown";
   try {
-    normalizedGender = normalizeGender(input.gender);
+    normalizedGender = normalizeGender(String(input.gender ?? ""));
   } catch (err) {
     errors.push((err as Error).message);
   }
 
   let isoDob = "";
   try {
-    isoDob = parseLegacyDate(input.date_of_birth, false);
+    isoDob = parseLegacyDate(String(input.date_of_birth ?? ""), false);
   } catch (err) {
     errors.push((err as Error).message);
   }
 
   let normalizedPhone = "";
   try {
-    normalizedPhone = normalizeNigerianPhone(input.phone_number);
+    normalizedPhone = normalizeNigerianPhone(String(input.phone_number ?? ""));
   } catch (err) {
     errors.push((err as Error).message);
   }
 
   let encounterDateIso = "";
   try {
-    encounterDateIso = parseLegacyDate(input.encounter_date, true);
+    encounterDateIso = parseLegacyDate(String(input.encounter_date ?? ""), true);
   } catch (err) {
     errors.push((err as Error).message);
   }
@@ -221,6 +274,30 @@ export function translateLegacyRecord(input: LegacyEncounterInput): TranslationO
       errors.push(`Invalid ICD-10 code '${rawIcd}'. Expected format such as 'B50.9' or 'I10'.`);
     } else {
       icd10 = rawIcd;
+    }
+  }
+
+  const labResults = input.lab_results ?? [];
+  for (const lab of labResults) {
+    if (!clean(lab.test_name) || !clean(lab.value)) {
+      errors.push("Each lab result requires test_name and value.");
+    }
+    if (lab.loinc_code && clean(lab.loinc_code) && !LOINC_REGEX.test(clean(lab.loinc_code))) {
+      errors.push(`Invalid LOINC code '${lab.loinc_code}' on lab '${lab.test_name}'.`);
+    }
+  }
+
+  const immunizations = input.immunizations ?? [];
+  for (const imm of immunizations) {
+    if (!clean(imm.vaccine_name)) {
+      errors.push("Each immunization entry requires vaccine_name.");
+    }
+  }
+
+  const medications = input.medications ?? [];
+  for (const med of medications) {
+    if (!clean(med.medication_name) || !clean(med.dosage_text)) {
+      errors.push("Each medication order requires medication_name and dosage_text.");
     }
   }
 
@@ -328,13 +405,13 @@ export function translateLegacyRecord(input: LegacyEncounterInput): TranslationO
 
   const patientUuid = deterministicUuid(`patient:${facilityCode}:${hospitalPatientId}`);
   const encounterUuid = deterministicUuid(
-    `encounter:${facilityCode}:${hospitalPatientId}:${encounterDateIso}:${input.visit_type}`
+    `encounter:${facilityCode}:${hospitalPatientId}:${encounterDateIso}:${visitType}`
   );
   const conditionUuid = deterministicUuid(`condition:${encounterUuid}:${icd10 ?? diagnosisText}`);
 
   const patientRef = `urn:uuid:${patientUuid}`;
   const encounterRef = `urn:uuid:${encounterUuid}`;
-  const visitMeta = VISIT_TYPE_MAP[input.visit_type];
+  const visitMeta = VISIT_TYPE_MAP[visitType];
 
   const encounterResource: Record<string, unknown> = {
     resourceType: "Encounter",
@@ -433,36 +510,360 @@ export function translateLegacyRecord(input: LegacyEncounterInput): TranslationO
     recordedDate: encounterDateIso,
   };
 
+  const entries: Record<string, unknown>[] = [
+    {
+      fullUrl: patientRef,
+      resource: patientResource,
+      request: {
+        method: "POST",
+        url: "Patient",
+        ifNoneExist: `identifier=${facilityPatientSystem}|${hospitalPatientId}`,
+      },
+    },
+    {
+      fullUrl: encounterRef,
+      resource: encounterResource,
+      request: {
+        method: "POST",
+        url: "Encounter",
+      },
+    },
+    {
+      fullUrl: `urn:uuid:${conditionUuid}`,
+      resource: conditionResource,
+      request: {
+        method: "POST",
+        url: "Condition",
+      },
+    },
+  ];
+
+  // Vital Signs Observations
+  const v = input.vitals;
+  const vitalCategory = [
+    {
+      coding: [
+        {
+          system: "http://terminology.hl7.org/CodeSystem/observation-category",
+          code: "vital-signs",
+          display: "Vital Signs",
+        },
+      ],
+    },
+  ];
+
+  if (v && (v.systolic_bp != null || v.diastolic_bp != null)) {
+    const components: Record<string, unknown>[] = [];
+    if (v.systolic_bp != null) {
+      components.push({
+        code: {
+          coding: [{ system: "http://loinc.org", code: "8480-6", display: "Systolic blood pressure" }],
+        },
+        valueQuantity: {
+          value: Number(v.systolic_bp),
+          unit: "mmHg",
+          system: "http://unitsofmeasure.org",
+          code: "mm[Hg]",
+        },
+      });
+    }
+    if (v.diastolic_bp != null) {
+      components.push({
+        code: {
+          coding: [{ system: "http://loinc.org", code: "8462-4", display: "Diastolic blood pressure" }],
+        },
+        valueQuantity: {
+          value: Number(v.diastolic_bp),
+          unit: "mmHg",
+          system: "http://unitsofmeasure.org",
+          code: "mm[Hg]",
+        },
+      });
+    }
+    entries.push({
+      fullUrl: `urn:uuid:${deterministicUuid(`vital-bp:${encounterUuid}`)}`,
+      resource: {
+        resourceType: "Observation",
+        meta: {
+          profile: ["https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-observation"],
+        },
+        status: "final",
+        category: vitalCategory,
+        code: {
+          coding: [
+            {
+              system: "http://loinc.org",
+              code: "85354-9",
+              display: "Blood pressure panel with all children optional",
+            },
+          ],
+          text: "Blood Pressure",
+        },
+        subject: { reference: patientRef, display: fullName },
+        encounter: { reference: encounterRef },
+        effectiveDateTime: encounterDateIso,
+        component: components,
+      },
+      request: { method: "POST", url: "Observation" },
+    });
+  }
+
+  const scalarVitals: Array<{
+    key: string;
+    val: number | null | undefined;
+    loinc: string;
+    display: string;
+    text: string;
+    unit: string;
+    ucum: string;
+  }> = [
+    {
+      key: "temp",
+      val: v?.temperature_c,
+      loinc: "8310-5",
+      display: "Body temperature",
+      text: "Body Temperature",
+      unit: "Cel",
+      ucum: "Cel",
+    },
+    {
+      key: "weight",
+      val: v?.weight_kg,
+      loinc: "29463-7",
+      display: "Body weight",
+      text: "Body Weight",
+      unit: "kg",
+      ucum: "kg",
+    },
+    {
+      key: "muac",
+      val: v?.muac_cm,
+      loinc: "56072-2",
+      display: "Circumference Mid upper arm - right",
+      text: "Mid-Upper Arm Circumference (MUAC)",
+      unit: "cm",
+      ucum: "cm",
+    },
+  ];
+
+  for (const sv of scalarVitals) {
+    if (sv.val == null || Number.isNaN(Number(sv.val))) continue;
+    entries.push({
+      fullUrl: `urn:uuid:${deterministicUuid(`vital-${sv.key}:${encounterUuid}`)}`,
+      resource: {
+        resourceType: "Observation",
+        meta: {
+          profile: ["https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-observation"],
+        },
+        status: "final",
+        category: vitalCategory,
+        code: {
+          coding: [{ system: "http://loinc.org", code: sv.loinc, display: sv.display }],
+          text: sv.text,
+        },
+        subject: { reference: patientRef, display: fullName },
+        encounter: { reference: encounterRef },
+        effectiveDateTime: encounterDateIso,
+        valueQuantity: {
+          value: Number(sv.val),
+          unit: sv.unit,
+          system: "http://unitsofmeasure.org",
+          code: sv.ucum,
+        },
+      },
+      request: { method: "POST", url: "Observation" },
+    });
+  }
+
+  // Laboratory Results + DiagnosticReport
+  if (labResults.length > 0) {
+    const resultRefs: Array<{ reference: string; display: string }> = [];
+    labResults.forEach((lab, idx) => {
+      const obsUuid = deterministicUuid(`lab:${encounterUuid}:${idx}:${lab.test_name}`);
+      const obsRef = `urn:uuid:${obsUuid}`;
+      resultRefs.push({ reference: obsRef, display: lab.test_name });
+
+      const interpKey = clean(lab.interpretation).toLowerCase();
+      const interpMeta = interpKey
+        ? INTERPRETATION_MAP[interpKey] || { code: "IND", display: clean(lab.interpretation) }
+        : null;
+
+      const numericVal = Number(lab.value);
+      const isNumeric = lab.value.trim() !== "" && !Number.isNaN(numericVal);
+
+      entries.push({
+        fullUrl: obsRef,
+        resource: {
+          resourceType: "Observation",
+          meta: {
+            profile: ["https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-observation"],
+          },
+          status: "final",
+          category: [
+            {
+              coding: [
+                {
+                  system: "http://terminology.hl7.org/CodeSystem/observation-category",
+                  code: "laboratory",
+                  display: "Laboratory",
+                },
+              ],
+            },
+          ],
+          code: {
+            ...(lab.loinc_code
+              ? {
+                  coding: [
+                    {
+                      system: "http://loinc.org",
+                      code: clean(lab.loinc_code),
+                      display: lab.test_name,
+                    },
+                  ],
+                }
+              : {}),
+            text: lab.test_name,
+          },
+          subject: { reference: patientRef, display: fullName },
+          encounter: { reference: encounterRef },
+          effectiveDateTime: encounterDateIso,
+          ...(isNumeric
+            ? {
+                valueQuantity: {
+                  value: numericVal,
+                  unit: clean(lab.unit) || "1",
+                  ...(clean(lab.unit) ? { system: "http://unitsofmeasure.org", code: clean(lab.unit) } : {}),
+                },
+              }
+            : { valueString: clean(lab.value) }),
+          ...(interpMeta
+            ? {
+                interpretation: [
+                  {
+                    coding: [
+                      {
+                        system: "http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation",
+                        code: interpMeta.code,
+                        display: interpMeta.display,
+                      },
+                    ],
+                    text: clean(lab.interpretation),
+                  },
+                ],
+              }
+            : {}),
+        },
+        request: { method: "POST", url: "Observation" },
+      });
+    });
+
+    entries.push({
+      fullUrl: `urn:uuid:${deterministicUuid(`diagnostic-report:${encounterUuid}`)}`,
+      resource: {
+        resourceType: "DiagnosticReport",
+        status: "final",
+        category: [
+          {
+            coding: [
+              {
+                system: "http://terminology.hl7.org/CodeSystem/v2-0074",
+                code: "LAB",
+                display: "Laboratory",
+              },
+            ],
+          },
+        ],
+        code: { text: "Clinic Laboratory Diagnostic Panel" },
+        subject: { reference: patientRef, display: fullName },
+        encounter: { reference: encounterRef },
+        effectiveDateTime: encounterDateIso,
+        result: resultRefs,
+      },
+      request: { method: "POST", url: "DiagnosticReport" },
+    });
+  }
+
+  // Immunizations
+  immunizations.forEach((imm, idx) => {
+    const immUuid = deterministicUuid(`immunization:${encounterUuid}:${idx}:${imm.vaccine_name}`);
+    entries.push({
+      fullUrl: `urn:uuid:${immUuid}`,
+      resource: {
+        resourceType: "Immunization",
+        meta: {
+          profile: ["https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-immunization"],
+        },
+        status: "completed",
+        vaccineCode: {
+          ...(clean(imm.vaccine_code)
+            ? {
+                coding: [
+                  {
+                    system: "http://hl7.org/fhir/sid/cvx",
+                    code: clean(imm.vaccine_code),
+                    display: imm.vaccine_name,
+                  },
+                ],
+              }
+            : {}),
+          text: imm.vaccine_name,
+        },
+        patient: { reference: patientRef, display: fullName },
+        encounter: { reference: encounterRef },
+        occurrenceDateTime: clean(imm.administration_date) || encounterDateIso,
+        ...(clean(imm.lot_number) ? { lotNumber: clean(imm.lot_number) } : {}),
+        ...(imm.dose_number != null
+          ? { protocolApplied: [{ doseNumberPositiveInt: Number(imm.dose_number) }] }
+          : {}),
+      },
+      request: { method: "POST", url: "Immunization" },
+    });
+  });
+
+  // MedicationRequests
+  medications.forEach((med, idx) => {
+    const medUuid = deterministicUuid(`medication:${encounterUuid}:${idx}:${med.medication_name}`);
+    entries.push({
+      fullUrl: `urn:uuid:${medUuid}`,
+      resource: {
+        resourceType: "MedicationRequest",
+        meta: {
+          profile: ["https://nigeria-fhir.health.gov.ng/StructureDefinition/ng-core-medicationrequest"],
+        },
+        status: "active",
+        intent: "order",
+        medicationCodeableConcept: { text: med.medication_name },
+        subject: { reference: patientRef, display: fullName },
+        encounter: { reference: encounterRef },
+        authoredOn: encounterDateIso,
+        dosageInstruction: [
+          {
+            text: med.dosage_text,
+            ...(clean(med.route) ? { route: { text: clean(med.route) } } : {}),
+            ...(clean(med.frequency) ? { timing: { code: { text: clean(med.frequency) } } } : {}),
+          },
+        ],
+        ...(med.duration_days != null
+          ? {
+              dispenseRequest: {
+                expectedSupplyDuration: {
+                  value: Number(med.duration_days),
+                  unit: "days",
+                  system: "http://unitsofmeasure.org",
+                  code: "d",
+                },
+              },
+            }
+          : {}),
+      },
+      request: { method: "POST", url: "MedicationRequest" },
+    });
+  });
+
   const bundleResource: Record<string, unknown> = {
     resourceType: "Bundle",
     type: "transaction",
-    entry: [
-      {
-        fullUrl: patientRef,
-        resource: patientResource,
-        request: {
-          method: "POST",
-          url: "Patient",
-          ifNoneExist: `identifier=${facilityPatientSystem}|${hospitalPatientId}`,
-        },
-      },
-      {
-        fullUrl: encounterRef,
-        resource: encounterResource,
-        request: {
-          method: "POST",
-          url: "Encounter",
-        },
-      },
-      {
-        fullUrl: `urn:uuid:${conditionUuid}`,
-        resource: conditionResource,
-        request: {
-          method: "POST",
-          url: "Condition",
-        },
-      },
-    ],
+    entry: entries,
   };
 
   const checks: ValidationCheckItem[] = [
@@ -470,7 +871,7 @@ export function translateLegacyRecord(input: LegacyEncounterInput): TranslationO
       id: "phone",
       status: "pass",
       label: "Phone E.164 Normalized",
-      detail: `${input.phone_number.trim()} -> ${normalizedPhone}`,
+      detail: `${String(input.phone_number).trim()} -> ${normalizedPhone}`,
     },
     {
       id: "date-gender",
@@ -488,7 +889,7 @@ export function translateLegacyRecord(input: LegacyEncounterInput): TranslationO
       id: "bundle",
       status: "pass",
       label: "FHIR R4 Transaction Valid",
-      detail: "3 entries (Patient, Encounter, Condition)",
+      detail: `${entries.length} resources packaged atomically`,
     },
   ];
 

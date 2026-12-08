@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Nigeria FHIR Bridge — Deterministic HL7 FHIR R4 Translator</title>
+  <title>Nigeria FHIR Bridge — Developer Workbench & HL7 FHIR R4 Translator</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&family=Public+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -29,32 +29,20 @@
       --warn-border: #fde68a;
       --code-bg: #0f172a;
       --code-text: #e2e8f0;
-      --radius-md: 8px;
-      --radius-lg: 10px;
     }
-
-    * {
-      box-sizing: border-box;
-    }
-
+    * { box-sizing: border-box; }
     body {
       margin: 0;
       font-family: "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      background-color: var(--bg-canvas);
+      background: var(--bg-canvas);
       color: var(--text-primary);
       line-height: 1.5;
-      -webkit-font-smoothing: antialiased;
     }
-
-    h1, h2, h3, .font-display {
-      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-    }
-
-    code, pre, .font-mono {
+    h1, h2, h3, .font-display { font-family: "Plus Jakarta Sans", sans-serif; }
+    code, pre, textarea.mono, .font-mono {
       font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
       font-variant-numeric: tabular-nums;
     }
-
     .topbar {
       background: var(--bg-surface);
       border-bottom: 1px solid var(--border-hairline);
@@ -65,7 +53,6 @@
       justify-content: space-between;
       gap: 32px;
     }
-
     .brand {
       font-family: "Plus Jakarta Sans", sans-serif;
       font-weight: 700;
@@ -75,27 +62,23 @@
       white-space: nowrap;
       flex-shrink: 0;
     }
-
-    .topnav {
-      display: flex;
-      align-items: center;
-      gap: 24px;
-      font-size: 14px;
-      font-weight: 500;
-    }
-
-    .topnav a {
+    .topnav { display: flex; align-items: center; gap: 24px; font-size: 14px; font-weight: 500; }
+    .topnav button, .topnav a {
+      background: none;
+      border: none;
+      padding: 0;
+      font: inherit;
       color: var(--text-secondary);
       text-decoration: none;
+      cursor: pointer;
       white-space: nowrap;
     }
-
-    .topnav a:hover {
-      color: var(--text-primary);
+    .topnav button.active {
+      color: var(--accent-primary);
+      font-weight: 600;
       text-decoration: underline;
-      text-underline-offset: 4px;
+      text-underline-offset: 6px;
     }
-
     .btn {
       display: inline-flex;
       align-items: center;
@@ -104,772 +87,465 @@
       padding: 8px 14px;
       font-size: 13px;
       font-weight: 600;
-      border-radius: var(--radius-md);
+      border-radius: 8px;
       border: 1px solid var(--border-strong);
       background: var(--bg-surface);
       color: var(--text-primary);
       cursor: pointer;
       white-space: nowrap;
-      transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
     }
-
-    .btn:hover:not(:disabled) {
-      background: var(--bg-subtle);
-    }
-
-    .btn:disabled {
-      opacity: 0.55;
-      cursor: not-allowed;
-    }
-
-    .btn-primary {
-      background: var(--accent-primary);
-      border-color: var(--accent-primary);
-      color: #ffffff;
-    }
-
-    .btn-primary:hover:not(:disabled) {
-      background: var(--accent-hover);
-      border-color: var(--accent-hover);
-    }
-
-    .container {
-      max-width: 1440px;
-      margin: 0 auto;
-      padding: 24px;
-    }
-
-    .intro-row {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: flex-end;
-      justify-content: space-between;
-      gap: 16px;
-      margin-bottom: 20px;
-    }
-
-    .intro-row h1 {
-      margin: 0 0 6px 0;
-      font-size: 24px;
-      font-weight: 700;
-      letter-spacing: -0.02em;
-    }
-
-    .meta-line {
-      font-size: 13px;
-      color: var(--text-muted);
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      align-items: center;
-    }
-
-    .preset-group {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      align-items: center;
-    }
-
-    .workspace-grid {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
-      gap: 20px;
-      align-items: start;
-    }
-
-    @media (max-width: 1024px) {
-      .workspace-grid {
-        grid-template-columns: 1fr;
-      }
-      .topnav {
-        display: none;
-      }
-    }
-
-    .panel {
-      background: var(--bg-surface);
-      border: 1px solid var(--border-hairline);
-      border-radius: var(--radius-lg);
-      overflow: hidden;
-    }
-
-    .panel-header {
-      padding: 16px 20px;
-      border-bottom: 1px solid var(--border-hairline);
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-    }
-
-    .panel-title {
-      margin: 0;
-      font-size: 15px;
-      font-weight: 700;
-    }
-
-    .panel-subtitle {
-      font-size: 12px;
-      color: var(--text-muted);
-      margin-top: 2px;
-    }
-
-    .panel-body {
-      padding: 20px;
-    }
-
-    .section-divider {
-      margin: 20px 0 14px 0;
-      padding-top: 16px;
-      border-top: 1px solid var(--border-hairline);
-      font-family: "Plus Jakarta Sans", sans-serif;
-      font-size: 13px;
-      font-weight: 700;
-      color: var(--text-secondary);
-    }
-
-    .section-divider:first-child {
-      margin-top: 0;
-      padding-top: 0;
-      border-top: none;
-    }
-
-    .form-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 14px;
-    }
-
-    @media (max-width: 640px) {
-      .form-grid {
-        grid-template-columns: 1fr;
-      }
-    }
-
-    .col-span-2 {
-      grid-column: span 2;
-    }
-
-    @media (max-width: 640px) {
-      .col-span-2 {
-        grid-column: span 1;
-      }
-    }
-
-    label.field {
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--text-secondary);
-    }
-
-    .field-hint {
-      font-weight: 400;
-      color: var(--text-muted);
-      font-size: 11px;
-    }
-
-    input, select {
+    .btn:hover:not(:disabled) { background: var(--bg-subtle); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: var(--accent-primary); border-color: var(--accent-primary); color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .container { max-width: 1440px; margin: 0 auto; padding: 24px; }
+    .hidden { display: none !important; }
+    .intro-row { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+    .intro-row h1 { margin: 0 0 6px 0; font-size: 24px; font-weight: 700; }
+    .meta-line { font-size: 13px; color: var(--text-muted); display: flex; flex-wrap: wrap; gap: 8px; }
+    .workspace-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 20px; align-items: start; }
+    @media (max-width: 1024px) { .workspace-grid { grid-template-columns: 1fr; } .topnav { display: none; } }
+    .panel { background: var(--bg-surface); border: 1px solid var(--border-hairline); border-radius: 10px; overflow: hidden; }
+    .panel-header { padding: 14px 20px; border-bottom: 1px solid var(--border-hairline); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+    .panel-title { margin: 0; font-size: 15px; font-weight: 700; }
+    .panel-subtitle { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+    .panel-body { padding: 20px; }
+    .section-divider { margin: 18px 0 12px 0; padding-top: 14px; border-top: 1px solid var(--border-hairline); font-family: "Plus Jakarta Sans", sans-serif; font-size: 13px; font-weight: 700; color: var(--text-secondary); }
+    .section-divider:first-child { margin-top: 0; padding-top: 0; border-top: none; }
+    .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .col-span-2 { grid-column: span 2; }
+    @media (max-width: 640px) { .form-grid { grid-template-columns: 1fr; } .col-span-2 { grid-column: span 1; } }
+    label.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+    input, select, textarea {
       width: 100%;
-      height: 38px;
-      padding: 0 11px;
+      padding: 8px 10px;
       border: 1px solid var(--border-strong);
       border-radius: 6px;
       font-family: inherit;
       font-size: 13px;
       color: var(--text-primary);
       background: var(--bg-surface);
-      transition: border-color 150ms ease, box-shadow 150ms ease;
     }
-
-    input:focus, select:focus {
-      outline: none;
-      border-color: var(--accent-primary);
-      box-shadow: 0 0 0 3px rgba(4, 120, 87, 0.12);
-    }
-
-    .segmented {
-      display: inline-flex;
-      background: var(--bg-subtle);
-      padding: 3px;
-      border-radius: 7px;
-      gap: 2px;
-    }
-
-    .segmented button {
-      border: none;
-      background: transparent;
-      padding: 6px 12px;
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--text-secondary);
-      border-radius: 5px;
-      cursor: pointer;
-      white-space: nowrap;
-    }
-
-    .segmented button.active {
-      background: var(--bg-surface);
-      color: var(--text-primary);
-      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
-    }
-
-    .checks-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 8px;
-      margin-bottom: 16px;
-    }
-
-    @media (max-width: 640px) {
-      .checks-grid {
-        grid-template-columns: 1fr;
-      }
-    }
-
-    .check-item {
-      display: flex;
-      align-items: flex-start;
-      gap: 8px;
-      padding: 9px 11px;
-      border-radius: 6px;
-      border: 1px solid var(--border-hairline);
-      background: var(--bg-canvas);
-      font-size: 12px;
-    }
-
-    .check-item.ok {
-      background: var(--accent-tint);
-      border-color: var(--accent-border);
-      color: #065f46;
-    }
-
-    .check-item.warn {
-      background: var(--warn-bg);
-      border-color: var(--warn-border);
-      color: var(--warn-text);
-    }
-
-    .check-item.err {
-      background: var(--danger-bg);
-      border-color: var(--danger-border);
-      color: var(--danger-text);
-    }
-
-    .check-title {
-      font-weight: 700;
-      display: block;
-    }
-
-    .check-detail {
-      font-family: "JetBrains Mono", monospace;
-      font-size: 11px;
-      opacity: 0.9;
-    }
-
-    .json-viewer {
-      background: var(--code-bg);
-      color: var(--code-text);
-      border-radius: 8px;
-      padding: 16px;
-      font-size: 12px;
-      line-height: 1.55;
-      overflow: auto;
-      max-height: 540px;
-      margin: 0;
-      white-space: pre;
-    }
-
-    .action-bar {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-      margin-top: 14px;
-      align-items: center;
-    }
-
-    .sync-box {
-      margin-top: 16px;
-      padding: 14px;
-      border-radius: 8px;
-      border: 1px solid var(--border-hairline);
-      background: var(--bg-canvas);
-      font-size: 12px;
-    }
-
-    .sync-box.hidden {
-      display: none;
-    }
-
-    .sync-box pre {
-      margin: 10px 0 0 0;
-      padding: 12px;
-      background: var(--code-bg);
-      color: var(--code-text);
-      border-radius: 6px;
-      overflow: auto;
-      max-height: 220px;
-      font-size: 11px;
-    }
-
-    .error-banner {
-      padding: 12px 14px;
-      border-radius: 6px;
-      border: 1px solid var(--danger-border);
-      background: var(--danger-bg);
-      color: var(--danger-text);
-      font-size: 13px;
-      margin-bottom: 14px;
-      display: none;
-    }
-
-    .error-banner.visible {
-      display: block;
-    }
+    input, select { height: 36px; }
+    .segmented { display: inline-flex; background: var(--bg-subtle); padding: 3px; border-radius: 7px; gap: 2px; }
+    .segmented button { border: none; background: transparent; padding: 6px 11px; font-size: 12px; font-weight: 600; color: var(--text-secondary); border-radius: 5px; cursor: pointer; white-space: nowrap; }
+    .segmented button.active { background: var(--bg-surface); color: var(--text-primary); box-shadow: 0 1px 2px rgba(15,23,42,0.08); }
+    .checks-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+    @media (max-width: 640px) { .checks-grid { grid-template-columns: 1fr; } }
+    .check-item { padding: 9px 11px; border-radius: 6px; border: 1px solid var(--border-hairline); font-size: 12px; }
+    .check-item.pass { background: var(--accent-tint); border-color: var(--accent-border); color: #065f46; }
+    .check-item.warn { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-text); }
+    .check-item.fail { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-text); }
+    .json-viewer { background: var(--code-bg); color: var(--code-text); border-radius: 8px; padding: 16px; font-size: 12px; line-height: 1.55; overflow: auto; max-height: 520px; margin: 0; white-space: pre; }
+    .action-bar { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; align-items: center; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 10px 14px; border-bottom: 1px solid var(--border-hairline); text-align: left; }
+    th { background: var(--bg-subtle); font-size: 12px; color: var(--text-secondary); }
   </style>
 </head>
 <body>
   <header class="topbar">
     <a href="/" class="brand">Nigeria FHIR Bridge</a>
     <nav class="topnav">
-      <a href="#translator">Translator</a>
+      <button type="button" class="active" data-nav="translator">Translator</button>
+      <button type="button" data-nav="batch">Batch & Mapper</button>
+      <button type="button" data-nav="validator">FHIR Validator</button>
       <a href="/docs" target="_blank" rel="noopener">OpenAPI Docs</a>
-      <a href="/health" target="_blank" rel="noopener">Health Endpoint</a>
     </nav>
-    <button type="button" class="btn btn-primary" id="btnLoadSample">
-      Load Sample Nigerian Clinic Record
-    </button>
+    <button type="button" class="btn btn-primary" id="btnLoadSample">Load Full Clinical Sample</button>
   </header>
 
-  <main class="container" id="translator">
-    <div class="intro-row">
-      <div>
-        <h1>Legacy EMR to HL7 FHIR R4 Translator</h1>
-        <div class="meta-line">
-          <span>NDHI Compliant</span>
-          <span aria-hidden="true">·</span>
-          <span>Nigeria Core FHIR R4 Profiles</span>
-          <span aria-hidden="true">·</span>
-          <span>100% Deterministic Rule Engine</span>
-          <span aria-hidden="true">·</span>
-          <span id="serverTargetText">Target: https://hapi.fhir.org/baseR4</span>
+  <main class="container">
+    <!-- TAB 1: TRANSLATOR & CODE SNIPPETS -->
+    <section id="view-translator">
+      <div class="intro-row">
+        <div>
+          <h1>Legacy EMR to HL7 FHIR R4 Translator</h1>
+          <div class="meta-line">
+            <span>NDHI Aligned</span><span>·</span>
+            <span>Patient, Encounter, Condition, Vitals, Labs, Immunization, MedicationRequest</span><span>·</span>
+            <span id="serverTargetText">Target: https://hapi.fhir.org/baseR4</span>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn" data-preset="lagos">Lagos Malaria + Vitals + Rx</button>
+          <button type="button" class="btn" data-preset="kano">Kano Pediatric EPI + MUAC</button>
+          <button type="button" class="btn" data-preset="abuja">Abuja NCD + Lab Panel</button>
         </div>
       </div>
-      <div class="preset-group">
-        <button type="button" class="btn" data-preset="lagos">Lagos Outpatient</button>
-        <button type="button" class="btn" data-preset="kano">Kano Emergency</button>
-        <button type="button" class="btn" data-preset="abuja">Abuja Inpatient</button>
+
+      <div class="workspace-grid">
+        <section class="panel">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">01. Legacy Clinical Record Input</h2>
+              <div class="panel-subtitle">Demographics, encounter, vitals, labs, immunizations & medications</div>
+            </div>
+            <button type="button" class="btn" id="btnTranslateNow">Translate Now</button>
+          </div>
+          <form class="panel-body" id="emrForm">
+            <div class="section-divider">Facility & Patient Identifiers</div>
+            <div class="form-grid">
+              <label class="field">HFR Facility Code<input type="text" name="facility_code" required /></label>
+              <label class="field">Hospital Folder ID<input type="text" name="hospital_patient_id" required /></label>
+              <label class="field col-span-2">NIN (Optional 11 digits)<input type="text" name="nin" /></label>
+            </div>
+            <div class="section-divider">Demographics & Contact</div>
+            <div class="form-grid">
+              <label class="field">Surname<input type="text" name="surname" required /></label>
+              <label class="field">Other Names<input type="text" name="other_names" required /></label>
+              <label class="field">Gender<input type="text" name="gender" required /></label>
+              <label class="field">Date of Birth<input type="text" name="date_of_birth" required /></label>
+              <label class="field col-span-2">Nigerian Phone<input type="text" name="phone_number" required /></label>
+            </div>
+            <div class="section-divider">Residential Address</div>
+            <div class="form-grid">
+              <label class="field col-span-2">Street Address<input type="text" name="address_line" required /></label>
+              <label class="field">LGA<input type="text" name="lga" required /></label>
+              <label class="field">State<input type="text" name="state" required /></label>
+            </div>
+            <div class="section-divider">Encounter & Diagnosis</div>
+            <div class="form-grid">
+              <label class="field">Encounter Date<input type="text" name="encounter_date" required /></label>
+              <label class="field">Visit Type
+                <select name="visit_type">
+                  <option value="outpatient">Outpatient (AMB)</option>
+                  <option value="emergency">Emergency (EMER)</option>
+                  <option value="inpatient">Inpatient (IMP)</option>
+                </select>
+              </label>
+              <label class="field">Diagnosis Text<input type="text" name="diagnosis_text" required /></label>
+              <label class="field">ICD-10 Code<input type="text" name="icd10_code" /></label>
+            </div>
+            <div class="section-divider">Vital Signs (Optional)</div>
+            <div class="form-grid">
+              <label class="field">Systolic BP (mmHg)<input type="number" step="1" name="systolic_bp" /></label>
+              <label class="field">Diastolic BP (mmHg)<input type="number" step="1" name="diastolic_bp" /></label>
+              <label class="field">Temp (°C)<input type="number" step="0.1" name="temperature_c" /></label>
+              <label class="field">Weight (kg) / MUAC (cm)
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+                  <input type="number" step="0.1" name="weight_kg" placeholder="kg" />
+                  <input type="number" step="0.1" name="muac_cm" placeholder="MUAC cm" />
+                </div>
+              </label>
+            </div>
+            <div class="section-divider">Extended Clinical Arrays (JSON)</div>
+            <label class="field">Lab Results / Immunizations / Medications JSON
+              <textarea id="extendedJson" rows="6" class="mono" style="font-size:11px;"></textarea>
+            </label>
+          </form>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">02. Validated FHIR R4 Bundle & Client Snippets</h2>
+              <div class="panel-subtitle">Real-time Nigeria Core output + copy-ready cURL / Python / Node snippets</div>
+            </div>
+            <div class="segmented">
+              <button type="button" class="active" data-out="bundle">Bundle</button>
+              <button type="button" data-out="curl">cURL</button>
+              <button type="button" data-out="python">Python</button>
+              <button type="button" data-out="node">Node.js</button>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div class="checks-grid" id="checksGrid"></div>
+            <pre class="json-viewer" id="jsonViewer">{}</pre>
+            <div class="action-bar">
+              <button type="button" class="btn" id="btnCopyOutput">Copy Output</button>
+              <button type="button" class="btn" id="btnDownloadBundle">Download Bundle (.json)</button>
+              <button type="button" class="btn btn-primary" id="btnPushSandbox">Test Push to HAPI FHIR</button>
+            </div>
+            <div id="syncStatus" style="margin-top:12px;font-size:12px;"></div>
+          </div>
+        </section>
       </div>
-    </div>
+    </section>
 
-    <div class="workspace-grid">
-      <!-- Left: Legacy Clinic EMR Form -->
-      <section class="panel" aria-label="Legacy Clinic Record Input">
-        <div class="panel-header">
-          <div>
-            <h2 class="panel-title">01. Legacy Clinic EMR Record</h2>
-            <div class="panel-subtitle">Enter raw clinic fields as exported from local hospital software or CSV</div>
-          </div>
-          <button type="button" class="btn" id="btnTranslateNow">Translate Now</button>
+    <!-- TAB 2: BATCH CSV & CUSTOM COLUMN MAPPER -->
+    <section id="view-batch" class="hidden">
+      <div class="intro-row">
+        <div>
+          <h1>Batch CSV Converter & Custom EMR Column Mapper</h1>
+          <div class="meta-line"><span>Map arbitrary hospital CSV headers to canonical FHIR bridge fields</span></div>
         </div>
-
-        <form class="panel-body" id="emrForm">
-          <div class="section-divider">Facility & Patient Identifiers</div>
-          <div class="form-grid">
-            <label class="field">
-              HFR Facility Code
-              <input type="text" name="facility_code" required placeholder="NG-LA-HFR-00412" />
-            </label>
-            <label class="field">
-              Hospital Patient Folder ID
-              <input type="text" name="hospital_patient_id" required placeholder="LGH/2026/08419" />
-            </label>
-            <label class="field col-span-2">
-              National Identification Number (NIN) <span class="field-hint">(Optional · 11 digits)</span>
-              <input type="text" name="nin" maxlength="14" placeholder="28491038471 (leave blank if unavailable)" />
-            </label>
-          </div>
-
-          <div class="section-divider">Patient Demographics & Contact</div>
-          <div class="form-grid">
-            <label class="field">
-              Surname
-              <input type="text" name="surname" required placeholder="Adebayo" />
-            </label>
-            <label class="field">
-              Other Names
-              <input type="text" name="other_names" required placeholder="Chinedu Oluwaseun" />
-            </label>
-            <label class="field">
-              Gender <span class="field-hint">(M, F, Male, Female, Other)</span>
-              <input type="text" name="gender" required placeholder="M" />
-            </label>
-            <label class="field">
-              Date of Birth <span class="field-hint">(DD/MM/YYYY or YYYY-MM-DD)</span>
-              <input type="text" name="date_of_birth" required placeholder="14/08/1988" />
-            </label>
-            <label class="field col-span-2">
-              Nigerian Mobile Phone <span class="field-hint">(080/081/070/090/091 or +234)</span>
-              <input type="text" name="phone_number" required placeholder="0803 123 4567" />
-            </label>
-          </div>
-
-          <div class="section-divider">Nigerian Residential Address</div>
-          <div class="form-grid">
-            <label class="field col-span-2">
-              Street Address
-              <input type="text" name="address_line" required placeholder="14 Bode Thomas Street, Surulere" />
-            </label>
-            <label class="field">
-              Local Government Area (LGA)
-              <input type="text" name="lga" required placeholder="Surulere" />
-            </label>
-            <label class="field">
-              State
-              <input type="text" name="state" required placeholder="Lagos" />
-            </label>
-          </div>
-
-          <div class="section-divider">Clinical Encounter & Diagnosis</div>
-          <div class="form-grid">
-            <label class="field">
-              Encounter Date
-              <input type="text" name="encounter_date" required placeholder="2026-10-14" />
-            </label>
-            <label class="field">
-              Visit Type
-              <select name="visit_type">
-                <option value="outpatient">Outpatient (AMB)</option>
-                <option value="emergency">Emergency (EMER)</option>
-                <option value="inpatient">Inpatient (IMP)</option>
-              </select>
-            </label>
-            <label class="field">
-              Diagnosis Description
-              <input type="text" name="diagnosis_text" required placeholder="Uncomplicated Plasmodium falciparum malaria" />
-            </label>
-            <label class="field">
-              ICD-10 Code <span class="field-hint">(Optional)</span>
-              <input type="text" name="icd10_code" placeholder="B50.9" />
-            </label>
-          </div>
-        </form>
-      </section>
-
-      <!-- Right: Validated FHIR R4 Output -->
-      <section class="panel" aria-label="Validated HL7 FHIR R4 Output">
-        <div class="panel-header">
-          <div>
-            <h2 class="panel-title">02. Validated HL7 FHIR R4 Output</h2>
-            <div class="panel-subtitle">Pydantic + fhir.resources R4B schema-validated JSON</div>
-          </div>
-          <div class="segmented" role="tablist" aria-label="Output view mode">
-            <button type="button" class="active" data-view="bundle">Transaction Bundle</button>
-            <button type="button" data-view="patient">Patient Resource</button>
-            <button type="button" data-view="legacy">Legacy Input</button>
+        <button type="button" class="btn btn-primary" id="btnRunBatch">Convert Batch CSV</button>
+      </div>
+      <div class="workspace-grid">
+        <div class="panel">
+          <div class="panel-header"><h2 class="panel-title">Legacy Hospital CSV Input</h2></div>
+          <div class="panel-body">
+            <textarea id="csvInput" rows="10" class="mono" style="font-size:11px;"></textarea>
+            <div class="section-divider">Custom Column Mapping JSON (Legacy Header -> Bridge Field)</div>
+            <textarea id="mappingInput" rows="6" class="mono" style="font-size:11px;"></textarea>
           </div>
         </div>
-
-        <div class="panel-body">
-          <div class="error-banner" id="errorBanner" role="alert"></div>
-
-          <div class="checks-grid" id="checksGrid"></div>
-
-          <pre class="json-viewer" id="jsonViewer">{}</pre>
-
-          <div class="action-bar">
-            <button type="button" class="btn" id="btnCopyJson">Copy FHIR JSON</button>
-            <button type="button" class="btn" id="btnDownloadBundle">Download FHIR Bundle (.json)</button>
-            <button type="button" class="btn btn-primary" id="btnPushSandbox">Test Push to HAPI FHIR Sandbox</button>
+        <div class="panel">
+          <div class="panel-header">
+            <h2 class="panel-title">Batch Translation Results</h2>
+            <button type="button" class="btn" id="btnDownloadBatch" disabled>Download Valid Bundles (.json)</button>
           </div>
+          <div class="panel-body" id="batchResults">Run conversion to inspect row-level validation and generated FHIR Bundles.</div>
+        </div>
+      </div>
+    </section>
 
-          <div class="sync-box hidden" id="syncBox">
-            <div id="syncSummary"></div>
-            <pre id="syncPayload"></pre>
+    <!-- TAB 3: NIGERIA CORE FHIR VALIDATOR -->
+    <section id="view-validator" class="hidden">
+      <div class="intro-row">
+        <div>
+          <h1>Nigeria Core FHIR R4 Schema Validator</h1>
+          <div class="meta-line"><span>Runs fhir.resources R4B schema + Nigeria Core profile, OID, E.164, LOINC, and urn:uuid reference checks</span></div>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn" id="btnUseCurrentBundle">Load Current Bundle</button>
+          <button type="button" class="btn btn-primary" id="btnRunValidator">Validate FHIR JSON</button>
+        </div>
+      </div>
+      <div class="workspace-grid">
+        <div class="panel">
+          <div class="panel-header"><h2 class="panel-title">FHIR R4 Patient or Bundle JSON</h2></div>
+          <div class="panel-body">
+            <textarea id="validatorInput" rows="18" class="mono" style="font-size:11px;"></textarea>
           </div>
         </div>
-      </section>
-    </div>
+        <div class="panel">
+          <div class="panel-header"><h2 class="panel-title">Validation Audit Report</h2></div>
+          <div class="panel-body" id="validatorOutput">Click "Load Current Bundle" and "Validate FHIR JSON" to inspect rule-by-rule compliance.</div>
+        </div>
+      </div>
+    </section>
   </main>
 
   <script>
     const PRESETS = {
       lagos: {
-        facility_code: "NG-LA-HFR-00412",
-        hospital_patient_id: "LGH/2026/08419",
-        nin: "28491038471",
-        surname: "Adebayo",
-        other_names: "Chinedu Oluwaseun",
-        gender: "M",
-        date_of_birth: "14/08/1988",
-        phone_number: "0803 123 4567",
-        address_line: "14 Bode Thomas Street",
-        lga: "Surulere",
-        state: "Lagos",
-        encounter_date: "2026-10-14",
-        visit_type: "outpatient",
-        diagnosis_text: "Uncomplicated Plasmodium falciparum malaria",
-        icd10_code: "B50.9"
+        facility_code: "NG-LA-HFR-00412", hospital_patient_id: "LGH/2026/08419", nin: "28491038471",
+        surname: "Adebayo", other_names: "Chinedu Oluwaseun", gender: "M", date_of_birth: "14/08/1988",
+        phone_number: "0803 123 4567", address_line: "14 Bode Thomas Street", lga: "Surulere", state: "Lagos",
+        encounter_date: "2026-10-14", visit_type: "outpatient",
+        diagnosis_text: "Uncomplicated Plasmodium falciparum malaria", icd10_code: "B50.9",
+        systolic_bp: "126", diastolic_bp: "80", temperature_c: "38.6", weight_kg: "74.5", muac_cm: "",
+        extended: {
+          lab_results: [{ test_name: "Malaria RDT (Pf)", loinc_code: "70569-9", value: "Positive", interpretation: "Positive" }],
+          immunizations: [],
+          medications: [{ medication_name: "Artemether-Lumefantrine 20/120mg", dosage_text: "4 tablets twice daily after meals for 3 days", route: "Oral", frequency: "BID", duration_days: 3 }]
+        }
       },
       kano: {
-        facility_code: "NG-KN-HFR-00108",
-        hospital_patient_id: "AKTH/EM/2026/1192",
-        nin: "",
-        surname: "Ibrahim",
-        other_names: "Amina Sadiq",
-        gender: "Female",
-        date_of_birth: "03/11/1995",
-        phone_number: "0708-555-0192",
-        address_line: "22 Zoo Road",
-        lga: "Tarauni",
-        state: "Kano",
-        encounter_date: "2026-10-15",
-        visit_type: "emergency",
-        diagnosis_text: "Acute severe bronchial asthma exacerbation",
-        icd10_code: "J45.901"
+        facility_code: "NG-KN-HFR-00108", hospital_patient_id: "AKTH/PED/2026/0314", nin: "",
+        surname: "Ibrahim", other_names: "Zainab Sadiq", gender: "F", date_of_birth: "18/03/2025",
+        phone_number: "0708-555-0192", address_line: "22 Zoo Road", lga: "Tarauni", state: "Kano",
+        encounter_date: "2026-10-15", visit_type: "outpatient",
+        diagnosis_text: "Routine childhood immunization encounter", icd10_code: "Z23",
+        systolic_bp: "", diastolic_bp: "", temperature_c: "36.8", weight_kg: "9.4", muac_cm: "13.2",
+        extended: {
+          lab_results: [],
+          immunizations: [{ vaccine_name: "Pentavalent (DTP-HepB-Hib)", vaccine_code: "198", dose_number: 3, lot_number: "NG-EPI-26B" }],
+          medications: []
+        }
       },
       abuja: {
-        facility_code: "NG-FC-HFR-00019",
-        hospital_patient_id: "NHA/INP/2026/0402",
-        nin: "73910284910",
-        surname: "Okonkwo",
-        other_names: "Ngozi Blessing",
-        gender: "F",
-        date_of_birth: "1979-05-22",
-        phone_number: "08123456789",
-        address_line: "8 Aminu Kano Crescent, Wuse II",
-        lga: "Abuja Municipal",
-        state: "FCT Abuja",
-        encounter_date: "2026-10-12",
-        visit_type: "inpatient",
-        diagnosis_text: "Essential (primary) hypertension",
-        icd10_code: "I10"
+        facility_code: "NG-FC-HFR-00019", hospital_patient_id: "NHA/INP/2026/0402", nin: "73910284910",
+        surname: "Okonkwo", other_names: "Ngozi Blessing", gender: "F", date_of_birth: "1979-05-22",
+        phone_number: "08123456789", address_line: "8 Aminu Kano Crescent, Wuse II", lga: "Abuja Municipal", state: "FCT Abuja",
+        encounter_date: "2026-10-12", visit_type: "inpatient",
+        diagnosis_text: "Essential (primary) hypertension", icd10_code: "I10",
+        systolic_bp: "162", diastolic_bp: "98", temperature_c: "37.1", weight_kg: "81.0", muac_cm: "",
+        extended: {
+          lab_results: [{ test_name: "Fasting Blood Glucose", loinc_code: "1558-6", value: "108", unit: "mg/dL", interpretation: "Normal" }],
+          immunizations: [],
+          medications: [{ medication_name: "Amlodipine 10mg Tablet", dosage_text: "1 tablet once daily", route: "Oral", frequency: "OD", duration_days: 30 }]
+        }
       }
     };
 
     const form = document.getElementById("emrForm");
+    const extendedEl = document.getElementById("extendedJson");
     const jsonViewer = document.getElementById("jsonViewer");
     const checksGrid = document.getElementById("checksGrid");
-    const errorBanner = document.getElementById("errorBanner");
-    const syncBox = document.getElementById("syncBox");
-    const syncSummary = document.getElementById("syncSummary");
-    const syncPayload = document.getElementById("syncPayload");
-
-    let activeView = "bundle";
+    let currentView = "bundle";
     let latestBundle = null;
-    let latestPatient = null;
-    let latestLegacy = null;
-    let debounceTimer = null;
+    let latestPayload = null;
+    let latestBatchBundles = [];
 
-    function readFormPayload() {
-      const data = new FormData(form);
-      const payload = {};
-      for (const [k, v] of data.entries()) {
-        const trimmed = String(v).trim();
-        if ((k === "nin" || k === "icd10_code") && !trimmed) {
-          payload[k] = null;
-        } else {
-          payload[k] = trimmed;
-        }
+    document.querySelectorAll("[data-nav]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[data-nav]").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        const target = btn.dataset.nav;
+        ["translator", "batch", "validator"].forEach((id) => {
+          document.getElementById(`view-${id}`).classList.toggle("hidden", id !== target);
+        });
+      });
+    });
+
+    function buildPayload() {
+      const fd = new FormData(form);
+      const obj = {};
+      for (const [k, v] of fd.entries()) obj[k] = String(v).trim();
+      const numOrNull = (val) => (val === "" ? null : Number(val));
+      const vitals = {
+        systolic_bp: numOrNull(obj.systolic_bp),
+        diastolic_bp: numOrNull(obj.diastolic_bp),
+        temperature_c: numOrNull(obj.temperature_c),
+        weight_kg: numOrNull(obj.weight_kg),
+        muac_cm: numOrNull(obj.muac_cm)
+      };
+      ["systolic_bp", "diastolic_bp", "temperature_c", "weight_kg", "muac_cm"].forEach((k) => delete obj[k]);
+      if (!obj.nin) obj.nin = null;
+      if (!obj.icd10_code) obj.icd10_code = null;
+      if (Object.values(vitals).some((x) => x !== null)) obj.vitals = vitals;
+      try {
+        const ext = JSON.parse(extendedEl.value || "{}");
+        obj.lab_results = ext.lab_results || [];
+        obj.immunizations = ext.immunizations || [];
+        obj.medications = ext.medications || [];
+      } catch {
+        obj.lab_results = []; obj.immunizations = []; obj.medications = [];
       }
-      return payload;
+      return obj;
     }
 
     function applyPreset(key) {
-      const preset = PRESETS[key] || PRESETS.lagos;
-      Object.entries(preset).forEach(([k, v]) => {
+      const p = PRESETS[key] || PRESETS.lagos;
+      Object.entries(p).forEach(([k, v]) => {
+        if (k === "extended") return;
         const el = form.elements.namedItem(k);
         if (el) el.value = v ?? "";
       });
-      syncBox.classList.add("hidden");
-      runTranslation();
+      extendedEl.value = JSON.stringify(p.extended, null, 2);
+      translateNow();
     }
 
-    function renderChecks(legacy, patient, bundle) {
-      if (!patient || !bundle) {
-        checksGrid.innerHTML = "";
-        return;
-      }
-      const phone = patient.telecom?.[0]?.value || "—";
-      const dob = patient.birthDate || "—";
-      const gender = patient.gender || "—";
-      const hasNin = (patient.identifier || []).some((id) => id.type?.coding?.[0]?.code === "NI");
-      const entryCount = (bundle.entry || []).length;
-
-      const items = [
-        {
-          status: "ok",
-          title: "PASS · Phone E.164 Normalized",
-          detail: `${legacy.phone_number} -> ${phone}`
-        },
-        {
-          status: "ok",
-          title: "PASS · ISO-8601 Date & Gender",
-          detail: `birthDate=${dob} · gender=${gender}`
-        },
-        {
-          status: hasNin ? "ok" : "warn",
-          title: hasNin ? "PASS · NIN + HFR IDs Sliced" : "INFO · Optional NIN Omitted",
-          detail: hasNin ? "2 identifiers (NI + MR)" : "1 identifier (HFR Folder MR)"
-        },
-        {
-          status: "ok",
-          title: "PASS · FHIR R4 Transaction Bundle",
-          detail: `${entryCount} resources (Patient, Encounter, Condition)`
-        }
-      ];
-
-      checksGrid.innerHTML = items.map((item) => `
-        <div class="check-item ${item.status}">
-          <div>
-            <span class="check-title">${item.title}</span>
-            <span class="check-detail">${item.detail}</span>
-          </div>
-        </div>
-      `).join("");
-    }
-
-    function updateViewer() {
-      if (activeView === "bundle") {
+    function renderOutput() {
+      if (currentView === "bundle") {
         jsonViewer.textContent = JSON.stringify(latestBundle || {}, null, 2);
-      } else if (activeView === "patient") {
-        jsonViewer.textContent = JSON.stringify(latestPatient || {}, null, 2);
+      } else if (currentView === "curl") {
+        jsonViewer.textContent = `curl -s -X POST "${location.origin}/api/v1/translate/bundle" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify(latestPayload, null, 2)}'`;
+      } else if (currentView === "python") {
+        jsonViewer.textContent = `import httpx\n\npayload = ${JSON.stringify(latestPayload, null, 2).replace(/\bnull\b/g, "None").replace(/\btrue\b/g, "True").replace(/\bfalse\b/g, "False")}\n\nresp = httpx.post("${location.origin}/api/v1/translate/bundle", json=payload, timeout=15.0)\nresp.raise_for_status()\nprint(resp.json())`;
       } else {
-        jsonViewer.textContent = JSON.stringify(latestLegacy || {}, null, 2);
+        jsonViewer.textContent = `const res = await fetch("${location.origin}/api/v1/translate/bundle", {\n  method: "POST",\n  headers: { "Content-Type": "application/json" },\n  body: JSON.stringify(${JSON.stringify(latestPayload, null, 2)}),\n});\nconst bundle = await res.json();\nconsole.log(bundle);`;
       }
     }
 
-    async function runTranslation() {
-      const payload = readFormPayload();
-      latestLegacy = payload;
-      errorBanner.classList.remove("visible");
-
+    async function translateNow() {
+      const payload = buildPayload();
+      latestPayload = payload;
       try {
-        const [bundleRes, patientRes] = await Promise.all([
-          fetch("/api/v1/translate/bundle", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload)
-          }),
-          fetch("/api/v1/translate/patient", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload)
-          })
-        ]);
-
-        const bundleData = await bundleRes.json();
-        const patientData = await patientRes.json();
-
-        if (!bundleRes.ok || !patientRes.ok) {
-          const errDetail = bundleData.detail || patientData.detail || "Validation error";
-          const formatted = Array.isArray(errDetail)
-            ? errDetail.map((d) => `${(d.loc || []).slice(-1)[0] || "field"}: ${d.msg}`).join(" | ")
-            : JSON.stringify(errDetail);
-          throw new Error(formatted);
-        }
-
-        latestBundle = bundleData;
-        latestPatient = patientData;
-        renderChecks(payload, patientData, bundleData);
-        updateViewer();
-      } catch (err) {
-        errorBanner.textContent = `Validation Error: ${err.message}`;
-        errorBanner.classList.add("visible");
-        checksGrid.innerHTML = `
-          <div class="check-item err" style="grid-column: span 2;">
-            <div>
-              <span class="check-title">FAIL · Legacy Record Validation</span>
-              <span class="check-detail">${err.message}</span>
-            </div>
-          </div>
-        `;
-      }
-    }
-
-    document.querySelectorAll("[data-preset]").forEach((btn) => {
-      btn.addEventListener("click", () => applyPreset(btn.dataset.preset));
-    });
-
-    document.getElementById("btnLoadSample").addEventListener("click", () => applyPreset("lagos"));
-    document.getElementById("btnTranslateNow").addEventListener("click", runTranslation);
-
-    form.addEventListener("input", () => {
-      clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(runTranslation, 220);
-    });
-
-    document.querySelectorAll("[data-view]").forEach((tab) => {
-      tab.addEventListener("click", () => {
-        document.querySelectorAll("[data-view]").forEach((t) => t.classList.remove("active"));
-        tab.classList.add("active");
-        activeView = tab.dataset.view;
-        updateViewer();
-      });
-    });
-
-    document.getElementById("btnCopyJson").addEventListener("click", async () => {
-      const btn = document.getElementById("btnCopyJson");
-      await navigator.clipboard.writeText(jsonViewer.textContent);
-      const original = btn.textContent;
-      btn.textContent = "Copied to Clipboard";
-      setTimeout(() => { btn.textContent = original; }, 1500);
-    });
-
-    document.getElementById("btnDownloadBundle").addEventListener("click", () => {
-      if (!latestBundle) return;
-      const blob = new Blob([JSON.stringify(latestBundle, null, 2)], { type: "application/fhir+json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `fhir-bundle-${(latestLegacy?.hospital_patient_id || "patient").replace(/[^a-zA-Z0-9_-]/g, "_")}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-    });
-
-    document.getElementById("btnPushSandbox").addEventListener("click", async () => {
-      const btn = document.getElementById("btnPushSandbox");
-      const payload = readFormPayload();
-      btn.disabled = true;
-      btn.textContent = "Syncing to HAPI FHIR...";
-      syncBox.classList.remove("hidden");
-      syncSummary.textContent = "Submitting FHIR R4 transaction Bundle to configured FHIR server...";
-      syncPayload.textContent = "";
-
-      try {
-        const res = await fetch("/api/v1/sync/bundle", {
+        const res = await fetch("/api/v1/translate/bundle", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload)
         });
         const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data.detail?.error || JSON.stringify(data.detail || data));
-        }
-        syncSummary.innerHTML = `<strong>Synced Successfully (HTTP ${data.status_code})</strong> · Server: <code>${data.fhir_server}</code> · Response: <code>${data.response_resource_type || "Bundle"}</code>`;
-        syncPayload.textContent = JSON.stringify(data.fhir_response, null, 2);
+        if (!res.ok) throw new Error(JSON.stringify(data.detail || data));
+        latestBundle = data;
+        const types = (data.entry || []).map((e) => e.resource?.resourceType).join(", ");
+        checksGrid.innerHTML = `
+          <div class="check-item pass"><strong>PASS · FHIR R4 Transaction Bundle</strong><br><span class="font-mono">${(data.entry || []).length} resources: ${types}</span></div>
+          <div class="check-item pass"><strong>PASS · Patient Normalization</strong><br><span class="font-mono">${data.entry?.[0]?.resource?.telecom?.[0]?.value || ""} · DOB ${data.entry?.[0]?.resource?.birthDate || ""}</span></div>
+        `;
+        renderOutput();
       } catch (err) {
-        syncSummary.innerHTML = `<strong style="color: var(--danger-text);">Sync Failed</strong> · ${err.message}`;
-        syncPayload.textContent = "";
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "Test Push to HAPI FHIR Sandbox";
+        checksGrid.innerHTML = `<div class="check-item fail" style="grid-column:span 2;"><strong>FAIL · Validation Error</strong><br><span class="font-mono">${err.message}</span></div>`;
+      }
+    }
+
+    document.querySelectorAll("[data-preset]").forEach((b) => b.addEventListener("click", () => applyPreset(b.dataset.preset)));
+    document.getElementById("btnLoadSample").addEventListener("click", () => applyPreset("lagos"));
+    document.getElementById("btnTranslateNow").addEventListener("click", translateNow);
+    document.querySelectorAll("[data-out]").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        document.querySelectorAll("[data-out]").forEach((t) => t.classList.remove("active"));
+        tab.classList.add("active");
+        currentView = tab.dataset.out;
+        renderOutput();
+      });
+    });
+    document.getElementById("btnCopyOutput").addEventListener("click", () => navigator.clipboard.writeText(jsonViewer.textContent));
+    document.getElementById("btnDownloadBundle").addEventListener("click", () => {
+      if (!latestBundle) return;
+      const blob = new Blob([JSON.stringify(latestBundle, null, 2)], { type: "application/fhir+json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "nigeria-fhir-bundle.json";
+      a.click();
+    });
+    document.getElementById("btnPushSandbox").addEventListener("click", async () => {
+      const el = document.getElementById("syncStatus");
+      el.textContent = "Submitting transaction Bundle to HAPI FHIR...";
+      try {
+        const res = await fetch("/api/v1/sync/bundle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(buildPayload())
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail?.error || JSON.stringify(data.detail));
+        el.innerHTML = `<strong style="color:#047857;">Synced HTTP ${data.status_code}</strong> · ${data.fhir_server}`;
+      } catch (err) {
+        el.innerHTML = `<strong style="color:#b91c1c;">Sync Failed</strong> · ${err.message}`;
       }
     });
 
-    // Fetch health endpoint for target URL display & load initial sample
-    fetch("/health")
-      .then((r) => r.json())
-      .then((h) => {
-        if (h.fhir_base_url) {
-          document.getElementById("serverTargetText").textContent = `Target: ${h.fhir_base_url}`;
-        }
-      })
-      .catch(() => {});
+    // Batch defaults
+    document.getElementById("csvInput").value = [
+      "HFR_Code,Folder_No,NIN_No,Last_Name,First_Names,Sex,DOB_DMY,GSM,Street,LGA_Name,State_Name,Visit_Date,Care_Setting,Diagnosis,ICD10,Temp_C,MUAC_cm",
+      "NG-LA-HFR-00412,LGH/2026/08419,28491038471,Adebayo,Chinedu Oluwaseun,M,14/08/1988,0803 123 4567,14 Bode Thomas St,Surulere,Lagos,2026-10-14,outpatient,Plasmodium falciparum malaria,B50.9,38.6,",
+      "NG-KN-HFR-00108,AKTH/PED/2026/0314,,Ibrahim,Zainab Sadiq,F,18/03/2025,07085550192,22 Zoo Road,Tarauni,Kano,2026-10-15,outpatient,Routine immunization check,Z23,36.8,13.2"
+    ].join("\n");
+    document.getElementById("mappingInput").value = JSON.stringify({
+      HFR_Code: "facility_code", Folder_No: "hospital_patient_id", NIN_No: "nin",
+      Last_Name: "surname", First_Names: "other_names", Sex: "gender", DOB_DMY: "date_of_birth",
+      GSM: "phone_number", Street: "address_line", LGA_Name: "lga", State_Name: "state",
+      Visit_Date: "encounter_date", Care_Setting: "visit_type", Diagnosis: "diagnosis_text",
+      ICD10: "icd10_code", Temp_C: "vitals.temperature_c", MUAC_cm: "vitals.muac_cm"
+    }, null, 2);
+
+    document.getElementById("btnRunBatch").addEventListener("click", async () => {
+      const mapping = JSON.parse(document.getElementById("mappingInput").value || "{}");
+      const res = await fetch("/api/v1/translate/csv", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ csv_text: document.getElementById("csvInput").value, column_mapping: mapping })
+      });
+      const data = await res.json();
+      latestBatchBundles = (data.results || []).filter((r) => r.ok).map((r) => r.bundle);
+      document.getElementById("btnDownloadBatch").disabled = latestBatchBundles.length === 0;
+      document.getElementById("batchResults").innerHTML = `
+        <p style="margin-top:0;font-size:13px;"><strong>Total:</strong> ${data.total} · <strong style="color:#047857;">Valid:</strong> ${data.valid_count} · <strong style="color:#b91c1c;">Errors:</strong> ${data.error_count}</p>
+        <table><thead><tr><th>Row</th><th>Folder ID</th><th>Status</th><th>Resources</th></tr></thead><tbody>
+        ${(data.results || []).map((r) => `<tr><td>${r.row_index}</td><td class="font-mono">${r.hospital_patient_id}</td><td>${r.ok ? "PASS" : r.errors.join("; ")}</td><td class="font-mono">${r.resource_count}</td></tr>`).join("")}
+        </tbody></table>`;
+    });
+    document.getElementById("btnDownloadBatch").addEventListener("click", () => {
+      const blob = new Blob([JSON.stringify(latestBatchBundles, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "nigeria-fhir-batch-bundles.json";
+      a.click();
+    });
+
+    document.getElementById("btnUseCurrentBundle").addEventListener("click", () => {
+      document.getElementById("validatorInput").value = JSON.stringify(latestBundle || {}, null, 2);
+    });
+    document.getElementById("btnRunValidator").addEventListener("click", async () => {
+      const payload = JSON.parse(document.getElementById("validatorInput").value || "{}");
+      const res = await fetch("/api/v1/validate/fhir", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const report = await res.json();
+      document.getElementById("validatorOutput").innerHTML = `
+        <p style="margin-top:0;font-size:13px;"><strong>Overall:</strong> ${report.valid ? "VALID" : "INVALID"} · Pass: ${report.summary?.pass} · Warn: ${report.summary?.warn} · Fail: ${report.summary?.fail}</p>
+        <div class="checks-grid" style="grid-template-columns:1fr;">
+          ${(report.checks || []).map((c) => `<div class="check-item ${c.status}"><strong>${c.status.toUpperCase()} · ${c.rule_id}</strong> — ${c.title}<br><span class="font-mono">${c.path}: ${c.message}</span></div>`).join("")}
+        </div>`;
+    });
 
     applyPreset("lagos");
   </script>
